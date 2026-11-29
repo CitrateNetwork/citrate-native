@@ -30,6 +30,14 @@ jobs:
       # source of truth) and the inline --ignore list below have drifted.
       - name: Check advisory-ignore sync
         run: python3 scripts/ci/check_audit_ignore_sync.py
+      - name: zip < 9 acceptance guard (blocking)
+        run: |
+          python3 -W error scripts/ci/check_zip_acceptance.py --self-test
+          python3 -W error scripts/ci/check_zip_acceptance.py
+      - name: RUSTSEC-2026-0620 acceptance guard (blocking)
+        run: |
+          python3 -W error scripts/ci/check_dalek_avx512.py --self-test
+          python3 -W error scripts/ci/check_dalek_avx512.py
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Install cargo-audit
@@ -39,16 +47,35 @@ jobs:
         #   RUSTSEC-2025-0055 — tracing-subscriber ANSI injection
         #   via ark-relations 0.4 transitive. See audit.toml.
         # 2026-07-09 (post-CI-outage triage): quick-xml 0194/0195 have no
-        # semver-compatible fix here — both parents pin below 0.41:
-        #   - quick-xml 0.31 via calamine 0.25 (citrate-learning-center
-        #     pinned dep; runtime xlsx parsing — the REAL fix is a calamine
-        #     bump in that repo; issue filed there, re-pin lifts this ignore)
+        # semver-compatible fix here (2026-11-29: the quick-xml 0.31 copy
+        # via calamine left with the citrate-edu-app re-pin to c28fc901):
         #   - quick-xml 0.39 via wayland-scanner proc-macro (build-time
         #     parsing of trusted Wayland protocol XML only; waits on the
         #     Slint/winit chain)
+        # 2026-11-10: crypto-bigint 0387 (mirrors the chain's owner-approved
+        # ignore, EXPIRES 2027-01-31), and zip 0367/0368/0369/0429
+        # (semver-major fix behind the chain pin; EXPIRES 2027-01-31, renewed by
+        # the owner 2026-11-29 from 2026-12-01; the fix is the chain re-pin, #36).
+        # Reasons in audit.toml.
+        # 2026-11-29: calamine 0436 and the zip 1.1.4 copy are fixed by the
+        # citrate-edu-app re-pin; zip 0545/0548 (chain pin, not reached;
+        # EXPIRES 2027-01-31). url 2.5.8 (0592) and quinn-udp 0.5.14 (0538)
+        # are bumped in Cargo.lock, not ignored.
+        # 2026-11-29: curve25519-dalek 4.1.3, RUSTSEC-2026-0620 (AVX-512
+        # backend; compiles only under the crate's nightly cfg, and this repo
+        # builds on stable), EXPIRES 2027-02-28. Guarded by the step above.
+        # Tracked as #41.
         run: |
           cargo audit \
             --color always \
             --ignore RUSTSEC-2025-0055 \
             --ignore RUSTSEC-2026-0194 \
-            --ignore RUSTSEC-2026-0195
+            --ignore RUSTSEC-2026-0195 \
+            --ignore RUSTSEC-2026-0387 \
+            --ignore RUSTSEC-2026-0367 \
+            --ignore RUSTSEC-2026-0368 \
+            --ignore RUSTSEC-2026-0369 \
+            --ignore RUSTSEC-2026-0429 \
+            --ignore RUSTSEC-2026-0545 \
+            --ignore RUSTSEC-2026-0548 \
+            --ignore RUSTSEC-2026-0620
