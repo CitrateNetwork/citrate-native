@@ -30,6 +30,10 @@ jobs:
       # source of truth) and the inline --ignore list below have drifted.
       - name: Check advisory-ignore sync
         run: python3 scripts/ci/check_audit_ignore_sync.py
+      - name: RUSTSEC-2026-0620 acceptance guard (blocking)
+        run: |
+          python3 scripts/ci/check_dalek_avx512.py --self-test
+          python3 scripts/ci/check_dalek_avx512.py
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Install cargo-audit
@@ -50,6 +54,10 @@ jobs:
         # ignore, EXPIRES 2027-01-31), and calamine 0436 + zip 0367/0368/0369/0429
         # (semver-major fixes behind the learning-center and chain pins,
         # EXPIRES 2026-12-01). Reasons in audit.toml.
+        # 2026-11-29: curve25519-dalek 4.1.3, RUSTSEC-2026-0620 (AVX-512
+        # backend; compiles only under the crate's nightly cfg, and this repo
+        # builds on stable), EXPIRES 2027-02-28. Guarded by the step above.
+        # Tracked as #41.
         run: |
           cargo audit \
             --color always \
@@ -61,4 +69,5 @@ jobs:
             --ignore RUSTSEC-2026-0367 \
             --ignore RUSTSEC-2026-0368 \
             --ignore RUSTSEC-2026-0369 \
-            --ignore RUSTSEC-2026-0429
+            --ignore RUSTSEC-2026-0429 \
+            --ignore RUSTSEC-2026-0620
