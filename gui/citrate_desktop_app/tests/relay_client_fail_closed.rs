@@ -36,7 +36,7 @@ fn try_new_fails_closed_on_missing_token_and_non_loopback_url() {
 
     // 3. Positive control: a real token on a loopback URL is accepted, so the
     //    refusals above are the token check and not something else.
-    std::fs::write(&token_path, "tok_0123456789abcdef\n").expect("write token");
+    std::fs::write(&token_path, "fixture-token\n").expect("write token");
     assert!(
         NodeAgentClient::try_new("http://127.0.0.1:19600").is_ok(),
         "loopback URL + token must be accepted"
