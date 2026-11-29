@@ -1,12 +1,12 @@
 //! Institutional vault + cashout service.
 //!
-//! Data source: InstitutionalVault and CashoutRequest (r1006 root book, see the constants below)
+//! Data source: InstitutionalVault and CashoutRequest (r1007 root book, see the constants below)
 //! via eth_call on chain 40204.
 
 use super::abi;
 use crate::error::AppError;
 
-/// Contract addresses on chain 40204 (r1006 root book, citrate-chain #454 @ 312a0c2f).
+/// Contract addresses on chain 40204 (r1007 root book, citrate-chain #466 @ 02aa3f89; unchanged from r1006).
 /// Pinned to the vendored book by `edu_addresses_match_the_vendored_book`.
 pub(super) const VAULT_ADDRESS: &str = "0x9fea5d6bcfa82fa5879a7061381b40647aa67938";
 pub(super) const CASHOUT_ADDRESS: &str = "0x82775eadc5803861f99d90b43dc6ebc0390edaff";
