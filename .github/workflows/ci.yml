@@ -124,17 +124,6 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      # RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, accepted in audit.toml to
-      # 2027-02-28, #41): build the crate with this job's toolchain, config and
-      # environment and fail if the AVX-512 IFMA backend is in the rlib. The
-      # build-file guard runs in cargo-audit.yml. x86_64 only (the probe
-      # passes elsewhere: that backend exists only there).
-      - name: RUSTSEC-2026-0620 probe (built rlib)
-        if: runner.os == 'Linux'
-        run: |
-          python3 scripts/ci/probe_dalek_backend.py --self-test
-          python3 scripts/ci/probe_dalek_backend.py
-
       # Linux: wrap in xvfb so any display-probing dep has a virtual X server.
       # (The Slint tests themselves install a headless software-renderer
       # platform — see tests/e2e_visual.rs set_platform — so this is
@@ -154,3 +143,88 @@ jobs:
           CARGO_INCREMENTAL: 0
           CARGO_BUILD_JOBS: 2
         run: cargo test --workspace --locked --jobs 2 -- --test-threads=2
+
+  # RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, accepted in audit.toml to
+  # 2027-02-28, #41): build the crate with the same toolchain (stable), .cargo
+  # config and environment as the rust job and fail if the AVX-512 IFMA backend
+  # is in the rlib. The build-file guard runs in cargo-audit.yml. Its own job so
+  # local CI can skip it by name off Linux (it runs cargo, and the backend exists
+  # only on x86_64); the rust job's macOS leg is arm64, so Linux is the only
+  # host where it means anything.
+  dalek-0620:
+    name: dalek-0620 (curve25519-dalek backend probe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LOCAL_CI_PLATFORMS: linux
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup SSH agent (3 deploy keys via per-host aliases)
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: |
+            ${{ secrets.CHAIN_DEPLOY_KEY }}
+            ${{ secrets.LEARNING_CENTER_DEPLOY_KEY }}
+            ${{ secrets.AGENT_RUNTIME_DEPLOY_KEY }}
+
+      - name: Configure SSH host aliases
+        # NAT-B-025: pass the deploy keys through `env:` and reference them
+        # as shell variables rather than splicing `${{ secrets.* }}`
+        # directly into the script body — a secret value can no longer break
+        # out of the surrounding shell context, and the key material never
+        # appears in the rendered run: text.
+        env:
+          CHAIN_DEPLOY_KEY: ${{ secrets.CHAIN_DEPLOY_KEY }}
+          LEARNING_CENTER_DEPLOY_KEY: ${{ secrets.LEARNING_CENTER_DEPLOY_KEY }}
+          AGENT_RUNTIME_DEPLOY_KEY: ${{ secrets.AGENT_RUNTIME_DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          ssh-keyscan github.com >> ~/.ssh/known_hosts
+
+          # webfactory drops the keys in the agent but not on disk.
+          # For per-host IdentityFile mapping, write them out from the
+          # secrets (via env vars) so SSH config can point at files.
+          umask 077
+          printf '%s\n' "$CHAIN_DEPLOY_KEY" > ~/.ssh/citrate-chain-readonly
+          printf '%s\n' "$LEARNING_CENTER_DEPLOY_KEY" > ~/.ssh/citrate-learning-center-readonly
+          printf '%s\n' "$AGENT_RUNTIME_DEPLOY_KEY" > ~/.ssh/citrate-agent-runtime-readonly
+          chmod 600 ~/.ssh/citrate-*-readonly
+
+          cat > ~/.ssh/config <<'SSHEOF'
+          Host github-citrate-chain
+              HostName github.com
+              User git
+              IdentityFile ~/.ssh/citrate-chain-readonly
+              IdentitiesOnly yes
+              StrictHostKeyChecking accept-new
+          Host github-citrate-learning-center
+              HostName github.com
+              User git
+              IdentityFile ~/.ssh/citrate-learning-center-readonly
+              IdentitiesOnly yes
+              StrictHostKeyChecking accept-new
+          Host github-citrate-agent-runtime
+              HostName github.com
+              User git
+              IdentityFile ~/.ssh/citrate-agent-runtime-readonly
+              IdentitiesOnly yes
+              StrictHostKeyChecking accept-new
+          SSHEOF
+          chmod 600 ~/.ssh/config
+
+          # Sanity check each alias
+          for alias in github-citrate-chain github-citrate-learning-center github-citrate-agent-runtime; do
+            ssh -T -o StrictHostKeyChecking=accept-new "$alias" 2>&1 | head -1 || true
+          done
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: RUSTSEC-2026-0620 probe (built rlib) and its self-test
+        run: |
+          python3 scripts/ci/probe_dalek_backend.py --self-test
+          python3 scripts/ci/probe_dalek_backend.py

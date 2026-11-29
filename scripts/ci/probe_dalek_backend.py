@@ -25,8 +25,9 @@ build of 4.1.3 has 0 IFMA symbols; with RUSTC_BOOTSTRAP=1 and RUSTFLAGS=--cfg=ni
 44 (and the build script still emits no nightly cfg, which is why the code is checked).
 
 Scope: a probe proves the one job it runs in: its toolchain, target, .cargo config and
-environment. In ci.yml's rust job (ubuntu-latest) that is the stable channel on x86_64 Linux; the
-macOS leg is arm64, which has no IFMA backend, so the step runs on Linux only. A job that builds with another toolchain, target
+environment. In ci.yml's dalek-0620 job (ubuntu-24.04, the same stable toolchain and .cargo config
+as the rust job) that is the stable channel on x86_64 Linux; the rust job's macOS leg is arm64,
+which has no IFMA backend, so the probe runs on Linux only. A job that builds with another toolchain, target
 or flags needs the probe in that job, with --target for its triple.
 
 --self-test builds the same crate with RUSTC_BOOTSTRAP=1 and RUSTFLAGS=--cfg=nightly and fails
