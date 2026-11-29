@@ -1,12 +1,12 @@
 //! Classroom cluster + device management service.
 //!
-//! Data source: ClassroomClusterV1 (r1006 root book) via eth_call on chain 40204.
+//! Data source: ClassroomClusterV1 (r1007 root book) via eth_call on chain 40204.
 //! Covers: classroom CRUD, org/classroom roles, device registry, student transfers.
 
 use super::abi;
 use crate::error::AppError;
 
-/// Contract address on chain 40204 (r1006 root book, citrate-chain #454 @ 312a0c2f).
+/// Contract address on chain 40204 (r1007 root book, citrate-chain #466 @ 02aa3f89; unchanged from r1006).
 /// Pinned to the vendored book by `edu_addresses_match_the_vendored_book`.
 pub(super) const CLUSTER_ADDRESS: &str = "0x6015f82f95762e3a31205a4f6c391410652301f9";
 

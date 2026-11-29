@@ -57,8 +57,8 @@ impl RpcComputeBackend {
     }
 }
 
-/// ComputeMarketplace contract address on chain 40204 (r1006 root book,
-/// citrate-chain #454 @ 312a0c2f). Pinned to the vendored book by
+/// ComputeMarketplace contract address on chain 40204 (r1007 root book,
+/// citrate-chain #466 @ 02aa3f89; unchanged from r1006). Pinned to the vendored book by
 /// `compute_address_matches_the_vendored_book`.
 const COMPUTE_CONTRACT: Option<&str> = Some("0x2fec2ac1dde3a1a749c84d487738904cd2ed50c2");
 

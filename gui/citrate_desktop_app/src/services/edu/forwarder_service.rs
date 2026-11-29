@@ -1,6 +1,6 @@
 //! Meta-transaction forwarder service.
 //!
-//! Data source: EduForwarder (r1006 root book) via eth_call on chain 40204.
+//! Data source: EduForwarder (r1007 root book) via eth_call on chain 40204.
 //! Constructs ForwardRequest structs for student sponsored transactions.
 //! Manages nonce tracking and device binding validation.
 
@@ -10,8 +10,8 @@ use crate::error::AppError;
 /// Forwarder (EIP-2771) contract address on chain 40204.
 ///
 /// RM-E.4 / GUI_NATIVE-2026-05-31-007: the single canonical Forwarder
-/// address. The on-chain deployment record is now the r1006 root book's
-/// `EduForwarder` (citrate-chain #454 @ 312a0c2f); the pre-r1006 value
+/// address. The on-chain deployment record is now the r1007 root book's
+/// `EduForwarder` (citrate-chain #466 @ 02aa3f89, unchanged from r1006); the pre-r1006 value
 /// 0xcb5fcad3…056583e has no code on the live chain.
 /// `forwarder_address_matches_canonical` and
 /// `edu_addresses_match_the_vendored_book` pin it to the vendored book.
