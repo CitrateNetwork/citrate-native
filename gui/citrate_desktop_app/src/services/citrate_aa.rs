@@ -20,8 +20,8 @@ use sha3::{Digest, Keccak256};
 
 /// Canonical chain-40204 AA addresses.
 /// Source: citrate-chain `contracts/addresses/40204.json` → `aaStack`
-/// (r1006 root book, citrate-chain PR #454 @ e395954b; live genesis
-/// 0xa3651a27…cdd4). Cross-checked against the vendored
+/// (r1007 root book, citrate-chain PR #466 @ 02aa3f89, unchanged from
+/// r1006; live genesis 0xcf686345…6631). Cross-checked against the vendored
 /// book by `aa_constants_match_the_vendored_book` below.
 pub mod addresses {
     pub const CHAIN_ID: u64 = 40204;
@@ -410,9 +410,9 @@ mod tests {
         user1.copy_from_slice(&hex::decode("11".repeat(32)).expect("hex"));
         let got = predict_wallet_address(addresses::FACTORY, addresses::WALLET_IMPL, &user1)
             .expect("prediction");
-        // LIVE r1006 factory predictAddress(bytes32) via eth_call on
-        // rpc.citrate.ai (2026-11-09, genesis 0xa365…cdd4); matches this
-        // local CREATE2 math.
+        // LIVE factory predictAddress(bytes32) via eth_call on rpc.citrate.ai
+        // (r1006 2026-11-09; re-checked on r1007, genesis 0xcf68…6631,
+        // 2026-11-29); matches this local CREATE2 math.
         assert_eq!(got, "0x7aff9d227f48b693dd7ee281c3d559be322dfe27");
 
         let uuid_id = uuid_to_user_id(UUID).expect("uuid");
@@ -491,8 +491,9 @@ mod tests {
         };
         let h = get_user_op_hash(&op, addresses::ENTRY_POINT, addresses::CHAIN_ID).expect("hash");
         // LIVE EntryPoint getUserOpHash via eth_call on rpc.citrate.ai
-        // (2026-11-09, r1006, genesis 0xa365…cdd4), ERC-4337 v0.7 packing,
-        // with the r1006 user1 prediction as sender.
+        // (r1006 2026-11-09; re-checked on r1007, genesis 0xcf68…6631,
+        // 2026-11-29), ERC-4337 v0.7 packing, with the user1 prediction as
+        // sender.
         assert_eq!(
             expect_hex(&h),
             "5223618a7ccc6e155c3b36c1bf85445a8d11e6c8ae39b36684c712b269b8c92d"

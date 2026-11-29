@@ -66,11 +66,11 @@ impl RpcLearningBackend {
     }
 }
 
-/// LearningPool contract address on chain 40204 (r1006 root book, citrate-chain
-/// #454 @ 312a0c2f). Pinned to the vendored book by
+/// LearningPool contract address on chain 40204 (r1007 root book, citrate-chain
+/// #466 @ 02aa3f89; unchanged from r1006). Pinned to the vendored book by
 /// `learning_addresses_match_the_vendored_book`.
 const LEARNING_CONTRACT: Option<&str> = Some("0xba5c9c886d65a969d02e40d7fbbade316ad81e66");
-/// ContributionAccounting contract address (r1006 root book).
+/// ContributionAccounting contract address (r1007 root book).
 const CONTRIBUTION_CONTRACT: Option<&str> = Some("0x621395beb46a6f59c0e3a94ba5248db94af1896f");
 
 #[async_trait::async_trait]

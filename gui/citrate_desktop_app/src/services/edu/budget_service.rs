@@ -1,12 +1,12 @@
 //! Budget allocation service.
 //!
-//! Data source: BudgetAllocation (r1006 root book) via eth_call on chain 40204.
+//! Data source: BudgetAllocation (r1007 root book) via eth_call on chain 40204.
 //! Queries per-classroom budget status: allocated, remaining, spent, monthly limit.
 
 use super::abi;
 use crate::error::AppError;
 
-/// Contract address on chain 40204 (r1006 root book, citrate-chain #454 @ 312a0c2f).
+/// Contract address on chain 40204 (r1007 root book, citrate-chain #466 @ 02aa3f89; unchanged from r1006).
 /// Pinned to the vendored book by `edu_addresses_match_the_vendored_book`.
 pub(super) const BUDGET_ADDRESS: &str = "0xcc98a91155e170bdc4d92b2d425dd13b44cdb4cf";
 
