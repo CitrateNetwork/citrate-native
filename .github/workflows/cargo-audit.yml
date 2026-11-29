@@ -30,6 +30,10 @@ jobs:
       # source of truth) and the inline --ignore list below have drifted.
       - name: Check advisory-ignore sync
         run: python3 scripts/ci/check_audit_ignore_sync.py
+      - name: zip < 9 acceptance guard (blocking)
+        run: |
+          python3 scripts/ci/check_zip_acceptance.py --self-test
+          python3 scripts/ci/check_zip_acceptance.py
       - name: RUSTSEC-2026-0620 acceptance guard (blocking)
         run: |
           python3 scripts/ci/check_dalek_avx512.py --self-test
@@ -50,7 +54,8 @@ jobs:
         #     Slint/winit chain)
         # 2026-11-10: crypto-bigint 0387 (mirrors the chain's owner-approved
         # ignore, EXPIRES 2027-01-31), and zip 0367/0368/0369/0429
-        # (semver-major fix behind the chain pin, EXPIRES 2026-12-01).
+        # (semver-major fix behind the chain pin; EXPIRES 2027-01-31, renewed by
+        # the owner 2026-11-29 from 2026-12-01; the fix is the chain re-pin, #36).
         # Reasons in audit.toml.
         # 2026-11-29: calamine 0436 and the zip 1.1.4 copy are fixed by the
         # citrate-edu-app re-pin; zip 0545/0548 (chain pin, not reached;

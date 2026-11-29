@@ -61,8 +61,14 @@ ignore = [
     "RUSTSEC-2026-0387",
     # ─────────────────────────────────────────────────────────────────
     # zip 2.4.2 via citrate-storage at the chain pin (time-boxed)
-    # owner: platform · EXPIRES 2026-12-01 (added 2026-11-10)
+    # owner: platform · EXPIRES 2027-01-31 (added 2026-11-10; renewed
+    # 2026-11-29 by the owner from 2026-12-01)
     # ─────────────────────────────────────────────────────────────────
+    # The real fix is a citrate-chain re-pin past f9f6257b (to a rev whose
+    # citrate-storage takes zip >= 9.0.5), tracked as #36. The renewal is
+    # not a fix. Guard: scripts/ci/check_zip_acceptance.py (cargo-audit.yml)
+    # fails if any other zip below 9.0.5 or any other user of it appears,
+    # if none is left, or after the expiry.
     # RUSTSEC-2026-0367, -0368, -0369, -0429: zip < 9.0.0 (fix: >= 9.0.0).
     # 2026-11-29: the calamine 0.25 / zip 1.1.4 half of this entry is
     # fixed, not accepted: citrate-edu-app is re-pinned to
@@ -92,7 +98,8 @@ ignore = [
     # citrate-storage reads through ZipArchive, never ZipStreamReader,
     # and opens only the Windows IPFS release zip with by_index and no
     # password, so an AES entry is refused, not decrypted. Same expiry as
-    # citrate-core's 0545/0548 ignore. Lifts with the chain re-pin.
+    # citrate-core's 0545/0548 ignore. Lifts with the chain re-pin (#36);
+    # same guard as the entry above.
     "RUSTSEC-2026-0545",
     "RUSTSEC-2026-0548",
     # ─────────────────────────────────────────────────────────────────
