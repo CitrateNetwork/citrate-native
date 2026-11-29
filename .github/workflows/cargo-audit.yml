@@ -32,12 +32,12 @@ jobs:
         run: python3 scripts/ci/check_audit_ignore_sync.py
       - name: zip < 9 acceptance guard (blocking)
         run: |
-          python3 scripts/ci/check_zip_acceptance.py --self-test
-          python3 scripts/ci/check_zip_acceptance.py
+          python3 -W error scripts/ci/check_zip_acceptance.py --self-test
+          python3 -W error scripts/ci/check_zip_acceptance.py
       - name: RUSTSEC-2026-0620 acceptance guard (blocking)
         run: |
-          python3 scripts/ci/check_dalek_avx512.py --self-test
-          python3 scripts/ci/check_dalek_avx512.py
+          python3 -W error scripts/ci/check_dalek_avx512.py --self-test
+          python3 -W error scripts/ci/check_dalek_avx512.py
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Install cargo-audit

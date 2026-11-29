@@ -226,5 +226,5 @@ jobs:
 
       - name: RUSTSEC-2026-0620 probe (built rlib) and its self-test
         run: |
-          python3 scripts/ci/probe_dalek_backend.py --self-test
-          python3 scripts/ci/probe_dalek_backend.py
+          python3 -W error scripts/ci/probe_dalek_backend.py --self-test
+          python3 -W error scripts/ci/probe_dalek_backend.py

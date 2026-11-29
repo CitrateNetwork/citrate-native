@@ -67,8 +67,10 @@ ignore = [
     # The real fix is a citrate-chain re-pin past f9f6257b (to a rev whose
     # citrate-storage takes zip >= 9.0.5), tracked as #36. The renewal is
     # not a fix. Guard: scripts/ci/check_zip_acceptance.py (cargo-audit.yml)
-    # fails if any other zip below 9.0.5 or any other user of it appears,
-    # if none is left, or after the expiry.
+    # fails on any other zip lock entry below 9.0.5 (a second 2.4.2 from
+    # another source included), on any user but citrate-storage at chain
+    # rev f9f6257b (matched on its lock source, so a chain re-pin needs a
+    # fresh read), when none is left, or after the expiry.
     # RUSTSEC-2026-0367, -0368, -0369, -0429: zip < 9.0.0 (fix: >= 9.0.0).
     # 2026-11-29: the calamine 0.25 / zip 1.1.4 half of this entry is
     # fixed, not accepted: citrate-edu-app is re-pinned to

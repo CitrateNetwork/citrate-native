@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Keep the RUSTSEC-2026-0620 audit ignore honest (curve25519-dalek < 5.1.0).
+r"""Keep the RUSTSEC-2026-0620 audit ignore honest (curve25519-dalek < 5.1.0).
+
+Ported from citrate-core scripts/check-dalek-avx512.py (core #1045 at 2729cb29, with the
+raw-docstring fix from core #1088 at f69a0338); keep fixes in step with that file.
 
 The advisory is a scalar multiplication bug in curve25519-dalek's AVX-512
 (IFMA) backend, fixed in 5.1.0. The audit step ignores it, and this check
