@@ -39,10 +39,9 @@ ignore = [
     # tag for duplicate attributes.
     # RUSTSEC-2026-0195 — quick-xml unbounded namespace-declaration
     # allocation in NsReader.
-    # Both parents pin below the fixed 0.41:
-    #   - quick-xml 0.31 via calamine 0.25 (citrate-learning-center
-    #     pinned dep; runtime xlsx parsing — the REAL fix is a calamine
-    #     bump in that repo; issue filed there, re-pin lifts this ignore)
+    # The parent pins below the fixed 0.41 (2026-11-29: the quick-xml
+    # 0.31 copy via calamine 0.25 left with the citrate-edu-app re-pin
+    # to c28fc901, which carries calamine 0.38 and quick-xml 0.42):
     #   - quick-xml 0.39 via wayland-scanner proc-macro (build-time
     #     parsing of trusted Wayland protocol XML only; waits on the
     #     Slint/winit chain)
@@ -61,25 +60,39 @@ ignore = [
     # curve line and this repo re-pins.
     "RUSTSEC-2026-0387",
     # ─────────────────────────────────────────────────────────────────
-    # calamine 0.25 + zip 1.1.4 via citrate-edu-app (time-boxed)
+    # zip 2.4.2 via citrate-storage at the chain pin (time-boxed)
     # owner: platform · EXPIRES 2026-12-01 (added 2026-11-10)
     # ─────────────────────────────────────────────────────────────────
-    # RUSTSEC-2026-0436: calamine < 0.38 (fix: >= 0.38.0).
     # RUSTSEC-2026-0367, -0368, -0369, -0429: zip < 9.0.0 (fix: >= 9.0.0).
-    # calamine 0.25 and its zip 1.1.4 come only from citrate-edu-app at
-    # the pinned citrate-learning-center rev 9c1b5299, whose
-    # gui/citrate_edu_app/Cargo.toml pins calamine 0.25. Both fixes are semver-major, so no
-    # Cargo.lock bump reaches them here. The real fix is a calamine bump
-    # in citrate-learning-center plus a re-pin of citrate-edu-app here;
-    # that re-pin lifts 0436 (and, with the chain re-pin below, the zip
-    # ids).
-    #
-    # zip 2.4.2 via citrate-storage at the pinned citrate-chain rev
-    # f9f6257b (same zip ids). citrate-chain main already carries zip
-    # 9.0.4; the re-pin of the chain crates in this repo lifts them.
-    "RUSTSEC-2026-0436",
+    # 2026-11-29: the calamine 0.25 / zip 1.1.4 half of this entry is
+    # fixed, not accepted: citrate-edu-app is re-pinned to
+    # citrate-learning-center c28fc901 (calamine 0.38, zip 9.4.1; same
+    # chain rev f9f6257b), which also clears RUSTSEC-2026-0436.
+    # What remains is zip 2.4.2 via citrate-storage at the pinned
+    # citrate-chain rev f9f6257b. citrate-chain main carries zip 9.0.5
+    # (storage: zip 9, deflate only); the re-pin of the chain crates in
+    # this repo lifts these ids. citrate-storage uses zip only to open
+    # the Windows IPFS release archive through ZipArchive::by_index and
+    # copy one entry; it never calls extract(), which is where 0367,
+    # 0368, 0369 and 0429 live.
     "RUSTSEC-2026-0367",
     "RUSTSEC-2026-0368",
     "RUSTSEC-2026-0369",
     "RUSTSEC-2026-0429",
+    # ─────────────────────────────────────────────────────────────────
+    # zip < 9 (AES / stream reader) via the same chain pin (time-boxed)
+    # owner: platform · EXPIRES 2027-01-31 (added 2026-11-29)
+    # ─────────────────────────────────────────────────────────────────
+    # RUSTSEC-2026-0545: zip < 9.0.0, AES entries returned
+    # unauthenticated when the data ends early.
+    # RUSTSEC-2026-0548: zip < 9.0.5, ZipStreamReader names can differ
+    # from the central directory.
+    # Same zip 2.4.2 (citrate-storage at chain rev f9f6257b) as the entry
+    # above; the fix is semver-major behind that pin. Not reached:
+    # citrate-storage reads through ZipArchive, never ZipStreamReader,
+    # and opens only the Windows IPFS release zip with by_index and no
+    # password, so an AES entry is refused, not decrypted. Same expiry as
+    # citrate-core's 0545/0548 ignore. Lifts with the chain re-pin.
+    "RUSTSEC-2026-0545",
+    "RUSTSEC-2026-0548",
 ]
