@@ -30,6 +30,10 @@ jobs:
       # source of truth) and the inline --ignore list below have drifted.
       - name: Check advisory-ignore sync
         run: python3 scripts/ci/check_audit_ignore_sync.py
+      - name: RUSTSEC-2026-0620 acceptance guard (blocking)
+        run: |
+          python3 scripts/ci/check_dalek_avx512.py --self-test
+          python3 scripts/ci/check_dalek_avx512.py
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Install cargo-audit
@@ -52,6 +56,10 @@ jobs:
         # citrate-edu-app re-pin; zip 0545/0548 (chain pin, not reached;
         # EXPIRES 2027-01-31). url 2.5.8 (0592) and quinn-udp 0.5.14 (0538)
         # are bumped in Cargo.lock, not ignored.
+        # 2026-11-29: curve25519-dalek 4.1.3, RUSTSEC-2026-0620 (AVX-512
+        # backend; compiles only under the crate's nightly cfg, and this repo
+        # builds on stable), EXPIRES 2027-02-28. Guarded by the step above.
+        # Tracked as #41.
         run: |
           cargo audit \
             --color always \
@@ -64,4 +72,5 @@ jobs:
             --ignore RUSTSEC-2026-0369 \
             --ignore RUSTSEC-2026-0429 \
             --ignore RUSTSEC-2026-0545 \
-            --ignore RUSTSEC-2026-0548
+            --ignore RUSTSEC-2026-0548 \
+            --ignore RUSTSEC-2026-0620
