@@ -1,0 +1,8 @@
+# gitleaks fingerprint ignores (commit:file:rule:line). Each entry is a test
+# fixture, not a credential. Prefer fixing the value at HEAD; an entry here is
+# only for a commit already pushed that cannot be rewritten.
+#
+# PR #32 commit 41f49ac: the supervision-token positive-control fixture in
+# relay_client_fail_closed.rs was "tok_" plus 16 hex chars. The fixture is now
+# "fixture-token"; this entry covers the original commit in the PR range.
+41f49acb35b53c55a55084ac40f8a27eac4feac5:gui/citrate_desktop_app/tests/relay_client_fail_closed.rs:generic-api-key:39
