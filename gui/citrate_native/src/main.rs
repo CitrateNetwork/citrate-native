@@ -1,6 +1,7 @@
 //! Citrate Desktop — Rust-native Slint GUI
 #![allow(clippy::manual_is_multiple_of)]
 
+use citrate_desktop_app::services::wallet_service::SignAuth;
 use citrate_desktop_app::AppCore;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -664,7 +665,7 @@ mod rm_q_gui_tests {
     }
 
     const SEND: &str = "ui.on_wallet_send(move |to, amount, password| {";
-    const SEND_CALL: &str = ".send_transaction(&from_addr, &to_str, &wei_str, &pwd_str)";
+    const SEND_CALL: &str = ".send_transaction(&from_addr, &to_str, &wei_str, &auth)";
 
     #[test]
     fn send_handler_requires_a_password_before_signing() {
@@ -825,7 +826,7 @@ mod sign_out_teardown_tests {
     use citrate_desktop_app::error::AppError;
     use citrate_desktop_app::event_bus::EventBus;
     use citrate_desktop_app::services::wallet_service::{
-        Account, CreateAccountResult, WalletBackend, WalletService,
+        Account, CreateAccountResult, SignAuth, WalletBackend, WalletService,
     };
     use std::sync::Arc;
 
@@ -854,7 +855,7 @@ mod sign_out_teardown_tests {
             _f: &str,
             _t: &str,
             _v: &str,
-            _p: &str,
+            _p: &SignAuth,
         ) -> Result<String, AppError> {
             Ok("0x0".to_string())
         }
@@ -3115,7 +3116,8 @@ fn main() {
         // factor, not decoration. Reject an empty field on the interactive
         // path so a spend cannot be confirmed without typing the password
         // (the backend then verifies it against the keystore). Programmatic
-        // callers use the service directly with "" and are session-gated.
+        // callers use the service directly with `SignAuth::Session` and are
+        // session-gated.
         if pwd_str.is_empty() {
             let ui_w = ui_w.clone();
             let _ = slint::invoke_from_event_loop(move || {
@@ -3183,11 +3185,17 @@ fn main() {
             ui.set_send_sending(true);
         }
         spawn_async(&rt_h, async move {
-            match core
-                .wallet
-                .send_transaction(&from_addr, &to_str, &wei_str, &pwd_str)
-                .await
-            {
+            // The entry becomes a typed confirmation here; an empty one is
+            // refused by the constructor as well as by the guard above.
+            let sent = match SignAuth::confirmed(&pwd_str) {
+                Ok(auth) => {
+                    core.wallet
+                        .send_transaction(&from_addr, &to_str, &wei_str, &auth)
+                        .await
+                }
+                Err(e) => Err(e),
+            };
+            match sent {
                 Ok(hash) => {
                     tracing::info!("Transaction sent: {}", hash);
                     let _ = slint::invoke_from_event_loop({
@@ -5563,7 +5571,7 @@ fn main() {
                                 let value_wei = citrate_wallet_core::format::salt_to_wei(amount)
                                     .map_err(|e| format!("Invalid amount '{}': {}", amount, e))?
                                     .to_string();
-                                match wallet.send_transaction(&from, to, &value_wei, "").await {
+                                match wallet.send_transaction(&from, to, &value_wei, &SignAuth::Session).await {
                                     Ok(tx_hash) => Ok(format!("Transaction sent. Hash: {}", tx_hash)),
                                     Err(e) => Err(format!("Transaction failed: {}", e)),
                                 }
@@ -6688,7 +6696,7 @@ fn main() {
                 }
                 match core
                     .wallet
-                    .send_transaction_with_data(&from, addr, &stake_wei, data, "")
+                    .send_transaction_with_data(&from, addr, &stake_wei, data, &SignAuth::Session)
                     .await
                 {
                     Ok(tx) => {
@@ -6792,7 +6800,7 @@ fn main() {
                 }
                 match core
                     .wallet
-                    .send_transaction_with_data(&from, addr, "0", data, "")
+                    .send_transaction_with_data(&from, addr, "0", data, &SignAuth::Session)
                     .await
                 {
                     Ok(tx) => {
@@ -6896,7 +6904,7 @@ fn main() {
                 }
                 match core
                     .wallet
-                    .send_transaction_with_data(&from, acc_addr, "0", data, "")
+                    .send_transaction_with_data(&from, acc_addr, "0", data, &SignAuth::Session)
                     .await
                 {
                     Ok(tx) => {
@@ -7038,7 +7046,7 @@ fn main() {
                 }
                 match core
                     .wallet
-                    .send_transaction_with_data(&from, addr, &stake_wei, data, "")
+                    .send_transaction_with_data(&from, addr, &stake_wei, data, &SignAuth::Session)
                     .await
                 {
                     Ok(tx) => {
@@ -7332,7 +7340,13 @@ fn main() {
             }
             match core
                 .wallet
-                .send_transaction_with_data(&from, market_addr, &stake_wei, data, "")
+                .send_transaction_with_data(
+                    &from,
+                    market_addr,
+                    &stake_wei,
+                    data,
+                    &SignAuth::Session,
+                )
                 .await
             {
                 Ok(tx_hash) => {
@@ -7510,7 +7524,7 @@ fn main() {
             }
             match core
                 .wallet
-                .send_transaction_with_data(&from, acc_addr, "0", data, "")
+                .send_transaction_with_data(&from, acc_addr, "0", data, &SignAuth::Session)
                 .await
             {
                 Ok(tx) => {

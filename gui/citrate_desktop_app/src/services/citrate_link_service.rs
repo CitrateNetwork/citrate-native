@@ -34,7 +34,7 @@ use tokio::net::TcpListener;
 use crate::error::AppError;
 
 use super::citrate_aa::{self, addresses, SmartWalletStack};
-use super::wallet_service::WalletService;
+use super::wallet_service::{SignAuth, WalletService};
 
 const DEFAULT_AUTH_URL: &str = "https://auth.citrate.ai";
 const DEFAULT_BUNDLER_URL: &str = "https://bundler.citrate.ai/rpc";
@@ -417,7 +417,7 @@ impl CitrateLinkService {
         // Session-gated legacy tx from the EOA (it pays its own gas here;
         // the SPONSORED path begins once the wallet exists).
         self.wallet
-            .send_transaction_with_data(eoa, &aa.factory, "0", calldata, "")
+            .send_transaction_with_data(eoa, &aa.factory, "0", calldata, &SignAuth::Session)
             .await
     }
 
@@ -1276,10 +1276,10 @@ mod tests {
             from: &str,
             to: &str,
             value: &str,
-            password: &str,
+            auth: &SignAuth,
         ) -> Result<String, AppError> {
             TestWalletBackend
-                .send_transaction(from, to, value, password)
+                .send_transaction(from, to, value, auth)
                 .await
         }
         fn get_chain_id(&self) -> u64 {

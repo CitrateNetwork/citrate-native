@@ -40,6 +40,56 @@ pub const RE_AUTH_THRESHOLD_WEI: u128 = 10_000_000_000_000_000_000u128;
 /// a malicious tab while not being so short it kills usability.
 pub const RE_AUTH_FRESHNESS_SECS: u64 = 60;
 
+/// What the user entered on a confirm screen, held only long enough to be
+/// checked against the keystore.
+///
+/// Never empty (see [`SignAuth::confirmed`]), never printed (`Debug` is
+/// redacted, there is no `Display`), not `Clone`, and wiped when dropped.
+pub struct ConfirmSecret(zeroize::Zeroizing<String>);
+
+impl ConfirmSecret {
+    /// The entered text, for the keystore check only.
+    pub fn expose(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl std::fmt::Debug for ConfirmSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ConfirmSecret(<redacted>)")
+    }
+}
+
+/// How a signing call is authorized. Every signing entry point takes one;
+/// none takes a string.
+///
+/// * [`SignAuth::Confirmed`]: the user entered the wallet secret on the
+///   confirm screen. It is checked against the keystore before anything is
+///   signed, a wrong entry signs nothing, and a right one refreshes the
+///   high-value confirmation window.
+/// * [`SignAuth::Session`]: the unlocked session authorizes the call and no
+///   secret is supplied (the calldata, link and relay paths). The
+///   session-active check and the high-value confirmation window still
+///   apply, and a session send never refreshes that window.
+#[derive(Debug)]
+pub enum SignAuth {
+    Confirmed(ConfirmSecret),
+    Session,
+}
+
+impl SignAuth {
+    /// A confirm-screen entry. An empty entry is refused here, so it can
+    /// never stand in for [`SignAuth::Session`].
+    pub fn confirmed(entered: &str) -> Result<Self, AppError> {
+        if entered.is_empty() {
+            return Err(AppError::Wallet("Password required".to_string()));
+        }
+        Ok(Self::Confirmed(ConfirmSecret(zeroize::Zeroizing::new(
+            entered.to_string(),
+        ))))
+    }
+}
+
 /// Trait for real wallet backend implementations.
 #[async_trait::async_trait]
 pub trait WalletBackend: Send + Sync {
@@ -67,13 +117,12 @@ pub trait WalletBackend: Send + Sync {
     async fn unlock(&self, address: &str, password: &str) -> Result<bool, AppError>;
     /// Verify a keystore password WITHOUT changing session/view state.
     ///
-    /// NAT-B-002: signing entry points thread the "Confirm Transaction"
-    /// password through to here so a *wrong* password fails closed instead
-    /// of being silently discarded at the signer. An EMPTY password means
-    /// "session-authorized programmatic send" (the calldata/link paths pass
-    /// `""`) and is accepted — the session-active + re-auth gates still
-    /// apply. The default impl accepts everything; only the production
-    /// backend (which owns a keystore) can actually check a password.
+    /// NAT-B-002: signing entry points pass the confirm-screen entry of a
+    /// [`SignAuth::Confirmed`] to here so a *wrong* entry fails closed
+    /// instead of being discarded at the signer. A [`SignAuth::Session`]
+    /// call carries no secret and never reaches this function. The default
+    /// impl accepts everything; only the production backend (which owns a
+    /// keystore) can actually check an entry.
     async fn verify_password(&self, _password: &str) -> Result<(), AppError> {
         Ok(())
     }
@@ -85,7 +134,7 @@ pub trait WalletBackend: Send + Sync {
         from: &str,
         to: &str,
         value_wei: &str,
-        password: &str,
+        auth: &SignAuth,
     ) -> Result<String, AppError>;
     /// Sign and send a transaction with calldata (for contract/precompile calls)
     async fn send_transaction_with_data(
@@ -94,10 +143,10 @@ pub trait WalletBackend: Send + Sync {
         to: &str,
         value_wei: &str,
         _data: Vec<u8>,
-        password: &str,
+        auth: &SignAuth,
     ) -> Result<String, AppError> {
         // Default: ignore data, fall back to value-only send
-        self.send_transaction(from, to, value_wei, password).await
+        self.send_transaction(from, to, value_wei, auth).await
     }
     /// Update signing chain ID for environment switching
     fn set_chain_id(&self, _chain_id: u64) {}
@@ -323,13 +372,7 @@ impl WalletBackend for WalletCoreBackend {
     }
 
     async fn verify_password(&self, password: &str) -> Result<(), AppError> {
-        // Empty = session-authorized programmatic send (calldata/link
-        // paths). The session-active + re-auth gates in `WalletService`
-        // still govern these; there is no password to check.
-        if password.is_empty() {
-            return Ok(());
-        }
-        // Non-empty: the user typed a password on the confirm screen. It
+        // The user typed this on the confirm screen. It
         // MUST be correct. `unlock` re-derives keys under `password` and
         // returns `InvalidPassword` when none decrypt — a pure check that
         // never *clears* already-unlocked keys (it only inserts on
@@ -351,13 +394,15 @@ impl WalletBackend for WalletCoreBackend {
         from: &str,
         to: &str,
         value_wei: &str,
-        password: &str,
+        auth: &SignAuth,
     ) -> Result<String, AppError> {
-        // NAT-B-002: verify the confirm-screen password BEFORE signing.
-        // A wrong (or, on the interactive path, empty) password must not
-        // produce a signature. Empty is accepted here only for the
-        // session-authorized programmatic callers (see `verify_password`).
-        self.verify_password(password).await?;
+        // NAT-B-002: verify the confirm-screen entry BEFORE signing. A wrong
+        // entry must not produce a signature. A session-authorized call
+        // carries no secret; the session-active and confirmation-window
+        // gates in `WalletService` govern it.
+        if let SignAuth::Confirmed(entered) = auth {
+            self.verify_password(entered.expose()).await?;
+        }
 
         // Get the signing key (must be unlocked)
         let unified_key = self
@@ -395,10 +440,12 @@ impl WalletBackend for WalletCoreBackend {
         to: &str,
         value_wei: &str,
         data: Vec<u8>,
-        password: &str,
+        auth: &SignAuth,
     ) -> Result<String, AppError> {
-        // NAT-B-002: same confirm-screen password gate as send_transaction.
-        self.verify_password(password).await?;
+        // NAT-B-002: same confirm-screen gate as send_transaction.
+        if let SignAuth::Confirmed(entered) = auth {
+            self.verify_password(entered.expose()).await?;
+        }
 
         let unified_key = self
             .key_manager
@@ -518,10 +565,9 @@ impl WalletBackend for TestWalletBackend {
         Ok(password.len() >= 8)
     }
     /// NAT-B-002: mirror the keystore rule (`>= 8` = "correct") so the
-    /// service-level verify/refresh path can be exercised. Empty is the
-    /// session-authorized programmatic path.
+    /// service-level verify/refresh path can be exercised.
     async fn verify_password(&self, password: &str) -> Result<(), AppError> {
-        if password.is_empty() || password.len() >= 8 {
+        if password.len() >= 8 {
             Ok(())
         } else {
             Err(AppError::Wallet("Incorrect password".to_string()))
@@ -535,7 +581,7 @@ impl WalletBackend for TestWalletBackend {
         _from: &str,
         _to: &str,
         _value: &str,
-        _password: &str,
+        _auth: &SignAuth,
     ) -> Result<String, AppError> {
         Ok("0x0000000000000000000000000000000000000000000000000000000000000000".to_string())
     }
@@ -929,16 +975,18 @@ impl WalletService {
     /// Pre-fix it silently skipped the threshold check (the signing backend
     /// would still reject it later, but a security chokepoint must not rely
     /// on a downstream layer to catch what it let through).
-    /// NAT-B-002: verify the confirm-screen password against the keystore
-    /// and, on success, refresh `last_unlock_at` so the freshly-proved
-    /// password satisfies the high-value re-auth window. A wrong password
-    /// fails closed (no signature, no refresh). An EMPTY password is the
-    /// session-authorized programmatic path — accepted, but it does NOT
-    /// refresh the clock (only real password possession does).
-    async fn verify_and_refresh_reauth(&self, password: &str) -> Result<(), AppError> {
-        self.backend.verify_password(password).await?;
-        if !password.is_empty() {
-            *self.last_unlock_at.write().await = Some(Instant::now());
+    /// NAT-B-002: verify a confirm-screen entry against the keystore and, on
+    /// success, refresh `last_unlock_at` so the freshly proved entry
+    /// satisfies the high-value re-auth window. A wrong entry fails closed
+    /// (no signature, no refresh). A session-authorized call has no secret
+    /// to check and does NOT refresh the clock (only a correct entry does).
+    async fn verify_and_refresh_reauth(&self, auth: &SignAuth) -> Result<(), AppError> {
+        match auth {
+            SignAuth::Confirmed(entered) => {
+                self.backend.verify_password(entered.expose()).await?;
+                *self.last_unlock_at.write().await = Some(Instant::now());
+            }
+            SignAuth::Session => {}
         }
         Ok(())
     }
@@ -978,7 +1026,7 @@ impl WalletService {
         from: &str,
         to: &str,
         value_wei: &str,
-        password: &str,
+        auth: &SignAuth,
     ) -> Result<String, AppError> {
         // RM-B1 / WP-E2.4 (audit WAL-06): pre-sign session check.
         // The session manager's `is_session_active` is real (Instant-
@@ -992,10 +1040,10 @@ impl WalletService {
         // NAT-B-002: the confirm-screen password is verified here (fails
         // closed on a wrong password) and, on success, REFRESHES the
         // re-auth clock — so typing the correct password is what lets a
-        // high-value send clear `enforce_value_reauth` below. An empty
-        // password is the session-authorized programmatic path (no
-        // refresh; the value threshold still governs).
-        self.verify_and_refresh_reauth(password).await?;
+        // high-value send clear `enforce_value_reauth` below. A
+        // `SignAuth::Session` call is the session-authorized programmatic
+        // path (no refresh; the value threshold still governs).
+        self.verify_and_refresh_reauth(auth).await?;
 
         // RM-B1 / WP-E2.5 (audit WAL-07): high-value re-auth threshold.
         self.enforce_value_reauth(value_wei).await?;
@@ -1008,7 +1056,7 @@ impl WalletService {
 
         let tx_hash = self
             .backend
-            .send_transaction(from, to, value_wei, password)
+            .send_transaction(from, to, value_wei, auth)
             .await?;
 
         self.events.publish(AppEvent::TransactionConfirmed {
@@ -1033,7 +1081,7 @@ impl WalletService {
         to: &str,
         value_wei: &str,
         data: Vec<u8>,
-        password: &str,
+        auth: &SignAuth,
     ) -> Result<String, AppError> {
         // RM-B1 / WP-E2.4 (audit WAL-06): pre-sign session check.
         let status = self.current_status().await;
@@ -1043,7 +1091,7 @@ impl WalletService {
 
         // NAT-B-002: verify the confirm-screen password (fail closed) and
         // refresh the re-auth clock on success.
-        self.verify_and_refresh_reauth(password).await?;
+        self.verify_and_refresh_reauth(auth).await?;
 
         // RM-B / GUI_NATIVE-001 (audit WAL-07 bypass fix): the calldata
         // path honors `value_wei` (staking joinPool/registerProvider send
@@ -1058,7 +1106,7 @@ impl WalletService {
 
         let tx_hash = self
             .backend
-            .send_transaction_with_data(from, to, value_wei, data, password)
+            .send_transaction_with_data(from, to, value_wei, data, auth)
             .await?;
 
         self.events.publish(AppEvent::TransactionConfirmed {
@@ -1269,7 +1317,12 @@ mod tests {
     async fn test_send_requires_active_session() {
         let svc = test_service();
         let result = svc
-            .send_transaction("0xfrom", "0xto", "1000", "password")
+            .send_transaction(
+                "0xfrom",
+                "0xto",
+                "1000",
+                &SignAuth::confirmed("password").expect("a non-empty test entry"),
+            )
             .await;
         match result {
             Err(AppError::SessionExpired) => {}
@@ -1284,7 +1337,12 @@ mod tests {
             .await
             .expect("async operation succeeded");
         let hash = svc
-            .send_transaction("0xfrom", "0xto", "1000", "password")
+            .send_transaction(
+                "0xfrom",
+                "0xto",
+                "1000",
+                &SignAuth::confirmed("password").expect("a non-empty test entry"),
+            )
             .await
             .expect("async operation succeeded");
         assert!(!hash.is_empty());
@@ -1299,7 +1357,12 @@ mod tests {
             .await
             .expect("unlock succeeded");
         let result = svc
-            .send_transaction("0xfrom", "0xto", "not-a-number", "password")
+            .send_transaction(
+                "0xfrom",
+                "0xto",
+                "not-a-number",
+                &SignAuth::confirmed("password").expect("a non-empty test entry"),
+            )
             .await;
         assert!(
             matches!(result, Err(AppError::Wallet(_))),
@@ -1308,7 +1371,13 @@ mod tests {
         );
         // The calldata-bearing path enforces the same gate.
         let result2 = svc
-            .send_transaction_with_data("0xfrom", "0xto", "0x10", vec![0u8; 4], "password")
+            .send_transaction_with_data(
+                "0xfrom",
+                "0xto",
+                "0x10",
+                vec![0u8; 4],
+                &SignAuth::confirmed("password").expect("a non-empty test entry"),
+            )
             .await;
         assert!(
             matches!(result2, Err(AppError::Wallet(_))),
@@ -1326,9 +1395,14 @@ mod tests {
         svc.unlock("0xabc", "password123")
             .await
             .expect("async operation succeeded");
-        svc.send_transaction("0xfrom", "0xto", "1000", "password123")
-            .await
-            .expect("async operation succeeded");
+        svc.send_transaction(
+            "0xfrom",
+            "0xto",
+            "1000",
+            &SignAuth::confirmed("password123").expect("a non-empty test entry"),
+        )
+        .await
+        .expect("async operation succeeded");
 
         let event = rx.recv().await.expect("event received");
         match event {
@@ -1531,7 +1605,12 @@ mod tests {
         // Sub-threshold send works.
         let small_value = (RE_AUTH_THRESHOLD_WEI / 2).to_string();
         let r = svc
-            .send_transaction("0xabc", "0xto", &small_value, "password123")
+            .send_transaction(
+                "0xabc",
+                "0xto",
+                &small_value,
+                &SignAuth::confirmed("password123").expect("a non-empty test entry"),
+            )
             .await;
         assert!(r.is_ok(), "sub-threshold send must work");
 
@@ -1546,16 +1625,18 @@ mod tests {
         // session with the CORRECT password still failed re-auth — because
         // the confirm-screen password was discarded and could not refresh
         // the clock. That pinned the very bug NAT-B-002 fixes. The
-        // stale-session-must-fail case is now the EMPTY (programmatic, no
-        // password) path: no fresh password means no re-auth.
+        // stale-session-must-fail case is now the `SignAuth::Session`
+        // (programmatic, no secret) path: no fresh entry means no re-auth.
         let big_value = RE_AUTH_THRESHOLD_WEI.to_string();
-        let r = svc.send_transaction("0xabc", "0xto", &big_value, "").await;
+        let r = svc
+            .send_transaction("0xabc", "0xto", &big_value, &SignAuth::Session)
+            .await;
         match r {
             Err(AppError::Wallet(msg)) => {
                 assert!(msg.contains("Re-authentication"), "msg = {}", msg);
             }
             other => panic!(
-                "expected re-auth error on empty-password stale send, got {:?}",
+                "expected re-auth error on a stale session send, got {:?}",
                 other
             ),
         }
@@ -1563,7 +1644,12 @@ mod tests {
         // Typing the CORRECT password IS the re-auth: it refreshes the
         // clock and the high-value send goes through on the same session.
         let r = svc
-            .send_transaction("0xabc", "0xto", &big_value, "password123")
+            .send_transaction(
+                "0xabc",
+                "0xto",
+                &big_value,
+                &SignAuth::confirmed("password123").expect("a non-empty test entry"),
+            )
             .await;
         assert!(
             r.is_ok(),
@@ -1588,7 +1674,7 @@ mod tests {
                 "0xpool",
                 &small_value,
                 vec![0u8; 36],
-                "password123",
+                &SignAuth::confirmed("password123").expect("a non-empty test entry"),
             )
             .await;
         assert!(r.is_ok(), "sub-threshold calldata send must work");
@@ -1607,7 +1693,13 @@ mod tests {
         // valid password.
         let big_value = (RE_AUTH_THRESHOLD_WEI * 100).to_string();
         let r = svc
-            .send_transaction_with_data("0xabc", "0xpool", &big_value, vec![0u8; 36], "")
+            .send_transaction_with_data(
+                "0xabc",
+                "0xpool",
+                &big_value,
+                vec![0u8; 36],
+                &SignAuth::Session,
+            )
             .await;
         match r {
             Err(AppError::Wallet(msg)) => {
@@ -1619,7 +1711,13 @@ mod tests {
         // Typing the correct password refreshes the clock and re-enables
         // the high-value calldata send on the same session.
         let r = svc
-            .send_transaction_with_data("0xabc", "0xpool", &big_value, vec![0u8; 36], "password123")
+            .send_transaction_with_data(
+                "0xabc",
+                "0xpool",
+                &big_value,
+                vec![0u8; 36],
+                &SignAuth::confirmed("password123").expect("a non-empty test entry"),
+            )
             .await;
         assert!(
             r.is_ok(),
@@ -1688,7 +1786,12 @@ mod tests {
         // Wrong password: rejected as an Incorrect-password error, and
         // NOT a network error — proving the check fires before signing.
         let err = backend
-            .send_transaction(&from, "0xdead", "1000", "definitely-wrong-password")
+            .send_transaction(
+                &from,
+                "0xdead",
+                "1000",
+                &SignAuth::confirmed("definitely-wrong-password").expect("a non-empty test entry"),
+            )
             .await
             .expect_err("wrong password must not sign");
         match err {
@@ -1701,7 +1804,12 @@ mod tests {
         // Correct password passes the gate → it unlocks and reaches the
         // (unreachable) network, i.e. a Network error, not a password one.
         let err = backend
-            .send_transaction(&from, "0xdead", "1000", "correct-horse-battery")
+            .send_transaction(
+                &from,
+                "0xdead",
+                "1000",
+                &SignAuth::confirmed("correct-horse-battery").expect("a non-empty test entry"),
+            )
             .await
             .expect_err("network is unreachable in test");
         assert!(
@@ -1709,16 +1817,16 @@ mod tests {
             "correct password must pass the password gate and fail at the network, got {err:?}"
         );
 
-        // Empty password is the session-authorized programmatic path: the
+        // A session send is the session-authorized programmatic path: the
         // key is now unlocked (from the correct send above), so it reaches
         // the signer/network — NOT rejected as a wrong password.
         let err = backend
-            .send_transaction(&from, "0xdead", "1000", "")
+            .send_transaction(&from, "0xdead", "1000", &SignAuth::Session)
             .await
             .expect_err("network is unreachable in test");
         assert!(
             matches!(err, AppError::Network(_)),
-            "empty password (programmatic) must reach the signer, got {err:?}"
+            "a session send (programmatic) must reach the signer, got {err:?}"
         );
     }
 
@@ -1740,16 +1848,29 @@ mod tests {
 
         // Wrong password: refused, no refresh, no send.
         let big = RE_AUTH_THRESHOLD_WEI.to_string();
-        match svc.send_transaction("0xabc", "0xto", &big, "short").await {
+        match svc
+            .send_transaction(
+                "0xabc",
+                "0xto",
+                &big,
+                &SignAuth::confirmed("short").expect("a non-empty test entry"),
+            )
+            .await
+        {
             Err(AppError::Wallet(msg)) => assert!(msg.contains("Incorrect password"), "got {msg}"),
             other => panic!("wrong password must be refused, got {other:?}"),
         }
 
         // Correct password: refreshes the clock, high-value send succeeds.
         assert!(
-            svc.send_transaction("0xabc", "0xto", &big, "password123")
-                .await
-                .is_ok(),
+            svc.send_transaction(
+                "0xabc",
+                "0xto",
+                &big,
+                &SignAuth::confirmed("password123").expect("a non-empty test entry")
+            )
+            .await
+            .is_ok(),
             "correct password must refresh re-auth and authorize the send"
         );
     }
@@ -1834,7 +1955,14 @@ mod tests {
             .await
             .expect("async operation succeeded");
         svc.lock().await.expect("lock succeeded");
-        let result = svc.send_transaction("0xfrom", "0xto", "1000", "pwd").await;
+        let result = svc
+            .send_transaction(
+                "0xfrom",
+                "0xto",
+                "1000",
+                &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+            )
+            .await;
         match result {
             Err(AppError::SessionExpired) => {}
             other => panic!("Expected SessionExpired, got {:?}", other),
@@ -1916,7 +2044,12 @@ mod tests {
             // signer verifies it. (Was "pwd"; behaviour under test is the
             // amount handling, not the password.)
             let result = svc
-                .send_transaction("0xfrom", "0xto", amount, "password123")
+                .send_transaction(
+                    "0xfrom",
+                    "0xto",
+                    amount,
+                    &SignAuth::confirmed("password123").expect("a non-empty test entry"),
+                )
                 .await;
             assert!(result.is_ok(), "Send should succeed for amount {}", amount);
         }
@@ -2032,7 +2165,7 @@ mod tests {
                 _: &str,
                 _: &str,
                 _: &str,
-                _: &str,
+                _: &SignAuth,
             ) -> Result<String, AppError> {
                 Ok("0xcustomhash".to_string())
             }
@@ -2074,7 +2207,7 @@ mod tests {
                 _: &str,
                 _: &str,
                 _: &str,
-                _: &str,
+                _: &SignAuth,
             ) -> Result<String, AppError> {
                 Err(AppError::Network("offline".into()))
             }
@@ -2117,7 +2250,7 @@ mod tests {
                 _: &str,
                 _: &str,
                 _: &str,
-                _: &str,
+                _: &SignAuth,
             ) -> Result<String, AppError> {
                 Err(AppError::InsufficientFunds {
                     have: "1 SALT".into(),
@@ -2131,7 +2264,14 @@ mod tests {
         svc.unlock("0xabc", "password123")
             .await
             .expect("async operation succeeded");
-        let result = svc.send_transaction("0xfrom", "0xto", "100", "pwd").await;
+        let result = svc
+            .send_transaction(
+                "0xfrom",
+                "0xto",
+                "100",
+                &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+            )
+            .await;
         assert!(result.is_err());
         match result.expect_err("expected error") {
             AppError::InsufficientFunds { .. } => {}
@@ -2170,7 +2310,7 @@ mod tests {
                 _: &str,
                 _: &str,
                 _: &str,
-                _: &str,
+                _: &SignAuth,
             ) -> Result<String, AppError> {
                 Ok("0x".into())
             }
@@ -2217,7 +2357,7 @@ mod tests {
                 _: &str,
                 _: &str,
                 _: &str,
-                _: &str,
+                _: &SignAuth,
             ) -> Result<String, AppError> {
                 Ok("0x".into())
             }
@@ -2291,7 +2431,7 @@ mod tests {
                 _: &str,
                 _: &str,
                 _: &str,
-                _: &str,
+                _: &SignAuth,
             ) -> Result<String, AppError> {
                 Ok("0x".into())
             }

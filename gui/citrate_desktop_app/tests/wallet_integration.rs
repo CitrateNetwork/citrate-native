@@ -6,7 +6,7 @@
 use citrate_desktop_app::error::AppError;
 use citrate_desktop_app::event_bus::{AppEvent, EventBus};
 use citrate_desktop_app::services::wallet_service::{
-    Account, CreateAccountResult, WalletBackend, WalletService,
+    Account, CreateAccountResult, SignAuth, WalletBackend, WalletService,
 };
 use std::sync::Arc;
 
@@ -72,7 +72,7 @@ impl WalletBackend for IntegrationWalletBackend {
         from: &str,
         to: &str,
         value_wei: &str,
-        _password: &str,
+        _auth: &SignAuth,
     ) -> Result<String, AppError> {
         if from.is_empty() {
             return Err(AppError::Wallet("Empty from".into()));
@@ -160,7 +160,14 @@ async fn test_send_requires_session() {
         .await
         .expect("create");
     svc.lock().await.expect("lock");
-    let r = svc.send_transaction("0xfrom", "0xto", "1000", "pwd").await;
+    let r = svc
+        .send_transaction(
+            "0xfrom",
+            "0xto",
+            "1000",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+        )
+        .await;
     assert!(r.is_err(), "Send while locked should fail");
 }
 
@@ -175,7 +182,12 @@ async fn test_send_with_session_succeeds() {
         .await
         .expect("unlock");
     let r = svc
-        .send_transaction(&c.address, "0xrecipient", "1000", "pwd")
+        .send_transaction(
+            &c.address,
+            "0xrecipient",
+            "1000",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+        )
         .await;
     assert!(r.is_ok());
     assert!(r.expect("hash").starts_with("0x"));
@@ -192,7 +204,12 @@ async fn test_send_empty_to_fails() {
         .await
         .expect("unlock");
     assert!(svc
-        .send_transaction(&c.address, "", "1000", "pwd")
+        .send_transaction(
+            &c.address,
+            "",
+            "1000",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry")
+        )
         .await
         .is_err());
 }
@@ -208,7 +225,12 @@ async fn test_send_empty_value_fails() {
         .await
         .expect("unlock");
     assert!(svc
-        .send_transaction(&c.address, "0xto", "", "pwd")
+        .send_transaction(
+            &c.address,
+            "0xto",
+            "",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry")
+        )
         .await
         .is_err());
 }
@@ -254,7 +276,12 @@ async fn test_send_after_lock_fails() {
         .expect("unlock");
     svc.lock().await.expect("lock");
     assert!(svc
-        .send_transaction(&c.address, "0xto", "1000", "pwd")
+        .send_transaction(
+            &c.address,
+            "0xto",
+            "1000",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry")
+        )
         .await
         .is_err());
 }
@@ -319,9 +346,14 @@ async fn test_send_publishes_event() {
     svc.unlock(&c.address, "strongpassword123")
         .await
         .expect("unlock");
-    svc.send_transaction(&c.address, "0xto", "1000", "pwd")
-        .await
-        .expect("send");
+    svc.send_transaction(
+        &c.address,
+        "0xto",
+        "1000",
+        &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+    )
+    .await
+    .expect("send");
     let event = rx.recv().await.expect("event");
     assert!(matches!(event, AppEvent::TransactionConfirmed { .. }));
 }

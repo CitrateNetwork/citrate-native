@@ -144,8 +144,10 @@ impl LearningBackend for RpcLearningBackend {
 
     /// Data source: ContributionAccounting.getScore(address) via eth_call
     async fn get_earnings(&self, _address: &str) -> Result<String, AppError> {
+        // Absent from this network's book: say so by name. A "0" here would
+        // read as a balance.
         if contribution_contract().is_none() {
-            return Ok("0".to_string());
+            super::network_book::require("ContributionAccounting")?;
         }
         Ok("0".to_string()) // Requires ABI encoding of address param
     }

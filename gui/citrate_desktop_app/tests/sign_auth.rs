@@ -97,7 +97,10 @@ impl WalletBackend for RecordingBackend {
 async fn unlocked() -> (WalletService, Arc<RecordingBackend>, String) {
     let backend = Arc::new(RecordingBackend::default());
     let svc = WalletService::with_backend(Arc::new(EventBus::new()), backend.clone());
-    let created = svc.create_wallet("strongpassword123").await.expect("create");
+    let created = svc
+        .create_wallet("strongpassword123")
+        .await
+        .expect("create");
     backend.taken();
     (svc, backend, created.address)
 }

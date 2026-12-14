@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::services::wallet_service::WalletService;
+use crate::services::wallet_service::{SignAuth, WalletService};
 
 // ── the node-agent contract ────────────────────────────────────────────────
 // Mirrors `citrate-node-agent` `supervision::PendingSignatureRequest`.
@@ -334,7 +334,7 @@ impl TxSigner for WalletTxSigner {
         data: Vec<u8>,
     ) -> Result<String, String> {
         self.wallet
-            .send_transaction_with_data(from, to, value_wei, data, "")
+            .send_transaction_with_data(from, to, value_wei, data, &SignAuth::Session)
             .await
             .map_err(|e| e.to_string())
     }

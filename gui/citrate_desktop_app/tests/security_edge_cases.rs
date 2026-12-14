@@ -14,7 +14,7 @@ use citrate_desktop_app::error::AppError;
 use citrate_desktop_app::event_bus::{AppEvent, EventBus};
 use citrate_desktop_app::services::node_service::{NodeBackend, NodeService, NodeStatus};
 use citrate_desktop_app::services::wallet_service::{
-    Account, CreateAccountResult, WalletBackend, WalletService,
+    Account, CreateAccountResult, SignAuth, WalletBackend, WalletService,
 };
 use citrate_desktop_app::{AppConfig, AppCore};
 use std::sync::Arc;
@@ -143,7 +143,7 @@ impl WalletBackend for LocalTestWalletBackend {
         _from: &str,
         _to: &str,
         _value: &str,
-        _password: &str,
+        _auth: &SignAuth,
     ) -> Result<String, AppError> {
         Ok("0x0000000000000000000000000000000000000000000000000000000000000000".to_string())
     }
@@ -319,7 +319,14 @@ async fn test_send_without_session_is_blocked() {
     let events = Arc::new(EventBus::new());
     let svc = WalletService::with_backend(events, Arc::new(LocalTestWalletBackend));
     // Never unlocked — session is not active
-    let result = svc.send_transaction("0xfrom", "0xto", "1000", "pwd").await;
+    let result = svc
+        .send_transaction(
+            "0xfrom",
+            "0xto",
+            "1000",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+        )
+        .await;
     match result {
         Err(AppError::SessionExpired) => {}
         other => panic!("Expected SessionExpired, got {:?}", other),
@@ -334,7 +341,14 @@ async fn test_send_after_lock_is_blocked() {
         .await
         .expect("async operation succeeded");
     svc.lock().await.expect("lock succeeded");
-    let result = svc.send_transaction("0xfrom", "0xto", "1000", "pwd").await;
+    let result = svc
+        .send_transaction(
+            "0xfrom",
+            "0xto",
+            "1000",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+        )
+        .await;
     match result {
         Err(AppError::SessionExpired) => {}
         other => panic!("Expected SessionExpired after lock, got {:?}", other),
@@ -466,7 +480,14 @@ async fn test_send_zero_amount() {
     svc.unlock("0xabc", "password123")
         .await
         .expect("async operation succeeded");
-    let result = svc.send_transaction("0xfrom", "0xto", "0", "pwd").await;
+    let result = svc
+        .send_transaction(
+            "0xfrom",
+            "0xto",
+            "0",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+        )
+        .await;
     // Zero amount should be allowed (gas-only tx)
     assert!(result.is_ok());
 }
@@ -480,7 +501,12 @@ async fn test_send_max_u256_amount() {
         .expect("async operation succeeded");
     let max_u256 = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
     let result = svc
-        .send_transaction("0xfrom", "0xto", max_u256, "pwd")
+        .send_transaction(
+            "0xfrom",
+            "0xto",
+            max_u256,
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+        )
         .await;
     // FUA-GUI-03 (WP 6.4b): values beyond u128 are refused at the re-auth
     // chokepoint (fail closed) — and they certainly must not crash.
@@ -497,7 +523,14 @@ async fn test_send_negative_amount() {
     svc.unlock("0xabc", "password123")
         .await
         .expect("async operation succeeded");
-    let result = svc.send_transaction("0xfrom", "0xto", "-1000", "pwd").await;
+    let result = svc
+        .send_transaction(
+            "0xfrom",
+            "0xto",
+            "-1000",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+        )
+        .await;
     // FUA-GUI-03 (WP 6.4b): non-parseable (negative) values FAIL CLOSED at
     // the re-auth chokepoint instead of relying on the backend to catch them.
     assert!(result.is_err(), "negative value must be refused");
@@ -511,7 +544,12 @@ async fn test_send_non_numeric_amount() {
         .await
         .expect("async operation succeeded");
     let result = svc
-        .send_transaction("0xfrom", "0xto", "not_a_number", "pwd")
+        .send_transaction(
+            "0xfrom",
+            "0xto",
+            "not_a_number",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+        )
         .await;
     // FUA-GUI-03 (WP 6.4b): the chokepoint validates — no fail-open pass-through.
     assert!(result.is_err(), "non-numeric value must be refused");
@@ -524,7 +562,14 @@ async fn test_send_empty_amount() {
     svc.unlock("0xabc", "password123")
         .await
         .expect("async operation succeeded");
-    let result = svc.send_transaction("0xfrom", "0xto", "", "pwd").await;
+    let result = svc
+        .send_transaction(
+            "0xfrom",
+            "0xto",
+            "",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+        )
+        .await;
     // FUA-GUI-03 (WP 6.4b): an empty amount is not a wei value — refused.
     assert!(result.is_err(), "empty amount must be refused");
 }
@@ -725,7 +770,7 @@ async fn test_wallet_backend_unlock_error_propagates() {
             _: &str,
             _: &str,
             _: &str,
-            _: &str,
+            _: &SignAuth,
         ) -> Result<String, AppError> {
             Ok("0x".into())
         }
@@ -768,7 +813,12 @@ async fn test_full_lifecycle_create_unlock_send_lock() {
 
     // Send
     let tx = svc
-        .send_transaction("0xfrom", "0xto", "1000", "pwd")
+        .send_transaction(
+            "0xfrom",
+            "0xto",
+            "1000",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+        )
         .await
         .expect("send");
     assert!(!tx.is_empty());
@@ -778,7 +828,14 @@ async fn test_full_lifecycle_create_unlock_send_lock() {
     assert!(!svc.get_session_status().await.is_active);
 
     // Send after lock fails
-    let fail = svc.send_transaction("0xfrom", "0xto", "1000", "pwd").await;
+    let fail = svc
+        .send_transaction(
+            "0xfrom",
+            "0xto",
+            "1000",
+            &SignAuth::confirmed("pwd").expect("a non-empty test entry"),
+        )
+        .await;
     assert!(matches!(fail, Err(AppError::SessionExpired)));
 }
 
@@ -789,9 +846,14 @@ async fn test_events_flow_during_lifecycle() {
     let svc = WalletService::with_backend(events, Arc::new(LocalTestWalletBackend));
 
     svc.unlock("0x", "password123").await.expect("unlock");
-    svc.send_transaction("0xfrom", "0xto", "1", "p")
-        .await
-        .expect("send");
+    svc.send_transaction(
+        "0xfrom",
+        "0xto",
+        "1",
+        &SignAuth::confirmed("p").expect("a non-empty test entry"),
+    )
+    .await
+    .expect("send");
 
     let event = rx.recv().await.expect("event received");
     assert!(matches!(

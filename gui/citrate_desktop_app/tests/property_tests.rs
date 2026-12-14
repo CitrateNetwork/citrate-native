@@ -6,7 +6,7 @@
 use citrate_desktop_app::error::AppError;
 use citrate_desktop_app::event_bus::{AppEvent, EventBus};
 use citrate_desktop_app::services::wallet_service::{
-    Account, CreateAccountResult, WalletBackend, WalletService,
+    Account, CreateAccountResult, SignAuth, WalletBackend, WalletService,
 };
 use citrate_desktop_app::{AppConfig, AppCore};
 use proptest::prelude::*;
@@ -43,7 +43,7 @@ impl WalletBackend for LocalTestWalletBackend {
         _: &str,
         _: &str,
         _: &str,
-        _: &str,
+        _: &SignAuth,
     ) -> Result<String, AppError> {
         Ok("0x0000000000000000000000000000000000000000000000000000000000000000".to_string())
     }
