@@ -259,7 +259,15 @@ mod tests {
         assert!(err.to_string().contains("not on this network"), "{err}");
         let err = backend.get_epoch_status("p1").await.expect_err("no pools");
         assert!(err.to_string().contains("not on this network"), "{err}");
-        assert_eq!(backend.get_earnings("0x00").await.expect("zero"), "0");
+        // Earnings are read from ContributionAccounting: absent here, so the
+        // answer is the named error, never a "0" that reads as a balance.
+        match backend.get_earnings("0x00").await {
+            Err(AppError::NotOnThisNetwork { contract, chain_id }) => {
+                assert_eq!(contract, "ContributionAccounting");
+                assert_eq!(chain_id, 40204);
+            }
+            other => panic!("expected NotOnThisNetwork, got {other:?}"),
+        }
     }
 
     fn test_service() -> LearningService {
