@@ -33,7 +33,7 @@ use tokio::net::TcpListener;
 
 use crate::error::AppError;
 
-use super::citrate_aa::{self, addresses};
+use super::citrate_aa::{self, addresses, SmartWalletStack};
 use super::wallet_service::WalletService;
 
 const DEFAULT_AUTH_URL: &str = "https://auth.citrate.ai";
@@ -194,6 +194,10 @@ pub struct CitrateLinkService {
     auth_url: String,
     bundler_url: String,
     link_path: PathBuf,
+    /// The smart-wallet contracts of this network, from the vendored address
+    /// book. `None` when the book does not list them: `link` and
+    /// `send_sponsored` then stop with the named not-on-this-network error.
+    aa_stack: Option<SmartWalletStack>,
 }
 
 impl CitrateLinkService {
@@ -204,7 +208,25 @@ impl CitrateLinkService {
             auth_url: sanitize_authority_url("CITRATE_AUTH_URL", DEFAULT_AUTH_URL),
             bundler_url: sanitize_authority_url("CITRATE_BUNDLER_URL", DEFAULT_BUNDLER_URL),
             link_path,
+            aa_stack: SmartWalletStack::resolve().ok(),
         }
+    }
+
+    /// The smart-wallet contracts, or why this network has none.
+    fn aa(&self) -> Result<&SmartWalletStack, AppError> {
+        match &self.aa_stack {
+            Some(stack) => Ok(stack),
+            None => Err(match SmartWalletStack::resolve() {
+                Err(why) => why,
+                Ok(_) => AppError::Config("smart-wallet contracts are not configured".to_string()),
+            }),
+        }
+    }
+
+    /// `Ok` when the identity link and sponsored sends can work on this
+    /// network; otherwise the named reason, for the UI to show.
+    pub fn smart_wallet_availability(&self) -> Result<(), AppError> {
+        self.aa().map(|_| ())
     }
 
     /// The persisted link, if this device has one.
@@ -227,6 +249,10 @@ impl CitrateLinkService {
 
     /// Run the full link flow. `eoa` is this device's selected account.
     pub async fn link(&self, eoa: &str) -> Result<CitrateLink, AppError> {
+        // Before any key lookup or sign-in: no smart-wallet contracts on this
+        // network means there is nothing to link to.
+        let aa = self.aa()?;
+
         // Gate: the EOA must be secp256k1 — an Ed25519 key can never own
         // the wallet's CitrateECDSAValidator.
         let kind = self.wallet.key_kind(eoa).await?;
@@ -260,12 +286,9 @@ impl CitrateLinkService {
                 sub, e
             ))
         })?;
-        let smart_wallet = citrate_aa::predict_wallet_address(
-            addresses::FACTORY,
-            addresses::WALLET_IMPL,
-            &user_id,
-        )
-        .map_err(|e| AppError::Wallet(format!("address prediction failed: {}", e)))?;
+        let smart_wallet =
+            citrate_aa::predict_wallet_address(&aa.factory, &aa.wallet_impl, &user_id)
+                .map_err(|e| AppError::Wallet(format!("address prediction failed: {}", e)))?;
 
         // Cross-check the authority's own view of the address.
         if let Some(claimed) = &login.wallet_address {
@@ -322,9 +345,10 @@ impl CitrateLinkService {
         eoa: &str,
         expected_wallet: &str,
     ) -> Result<String, AppError> {
+        let aa = self.aa()?;
         let install = citrate_aa::ecdsa_install_data(eoa, citrate_aa::ECDSA_SOURCE_GUI_NATIVE)
             .map_err(|e| AppError::Wallet(format!("install data: {}", e)))?;
-        let init_data = citrate_aa::encode_initialize(addresses::ECDSA_VALIDATOR, &install)
+        let init_data = citrate_aa::encode_initialize(&aa.ecdsa_validator, &install)
             .map_err(|e| AppError::Wallet(format!("initialize calldata: {}", e)))?;
         let expires_at = (std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -383,7 +407,7 @@ impl CitrateLinkService {
 
         let calldata = citrate_aa::encode_deploy_for(
             user_id,
-            addresses::ECDSA_VALIDATOR,
+            &aa.ecdsa_validator,
             &init_data,
             expires_at,
             &signature,
@@ -393,7 +417,7 @@ impl CitrateLinkService {
         // Session-gated legacy tx from the EOA (it pays its own gas here;
         // the SPONSORED path begins once the wallet exists).
         self.wallet
-            .send_transaction_with_data(eoa, addresses::FACTORY, "0", calldata, "")
+            .send_transaction_with_data(eoa, &aa.factory, "0", calldata, "")
             .await
     }
 
@@ -405,6 +429,9 @@ impl CitrateLinkService {
         value_wei: u128,
         data: Vec<u8>,
     ) -> Result<String, AppError> {
+        // First: without the smart-wallet contracts on this network nothing
+        // below can be valid, so nothing is read, signed or sent.
+        let aa = self.aa()?;
         let link = self
             .load_link()
             .ok_or_else(|| AppError::Wallet("No Citrate smart wallet linked yet".to_string()))?;
@@ -438,7 +465,7 @@ impl CitrateLinkService {
             .rpc_call(
                 &rpc_url,
                 "eth_call",
-                serde_json::json!([{ "to": addresses::ENTRY_POINT, "data": format!("0x{}", hex::encode(nonce_calldata)) }, "latest"]),
+                serde_json::json!([{ "to": aa.entry_point, "data": format!("0x{}", hex::encode(nonce_calldata)) }, "latest"]),
             )
             .await?;
         let nonce = parse_quantity(&nonce_hex)?;
@@ -451,7 +478,7 @@ impl CitrateLinkService {
         let call_data = citrate_aa::encode_execute_single(to, value_wei, &data)
             .map_err(|e| AppError::Wallet(format!("execute calldata: {}", e)))?;
         let paymaster_and_data =
-            citrate_aa::pack_paymaster_and_data(addresses::PAYMASTER, 80_000, 60_000, 0)
+            citrate_aa::pack_paymaster_and_data(&aa.paymaster, 80_000, 60_000, 0)
                 .map_err(|e| AppError::Wallet(format!("paymaster data: {}", e)))?;
 
         let op = citrate_aa::PackedUserOp {
@@ -464,7 +491,7 @@ impl CitrateLinkService {
             gas_fees: citrate_aa::pack_pair128(gas_price, gas_price.saturating_mul(2)),
             paymaster_and_data: &paymaster_and_data,
         };
-        let digest = citrate_aa::get_user_op_hash(&op, addresses::ENTRY_POINT, addresses::CHAIN_ID)
+        let digest = citrate_aa::get_user_op_hash(&op, &aa.entry_point, addresses::CHAIN_ID)
             .map_err(|e| AppError::Wallet(format!("userOpHash: {}", e)))?;
 
         // NAT-B-003: the sponsored send moves `value_wei` out of the smart
@@ -485,7 +512,7 @@ impl CitrateLinkService {
             "preVerificationGas": "0xea60",       // 60000
             "maxPriorityFeePerGas": format!("0x{:x}", gas_price),
             "maxFeePerGas": format!("0x{:x}", gas_price.saturating_mul(2)),
-            "paymaster": addresses::PAYMASTER,
+            "paymaster": aa.paymaster,
             "paymasterVerificationGasLimit": "0x13880", // 80000
             "paymasterPostOpGasLimit": "0xea60",        // 60000
             "paymasterData": "0x00",                    // standard category
@@ -496,7 +523,7 @@ impl CitrateLinkService {
             .post(&self.bundler_url)
             .json(&serde_json::json!({
                 "jsonrpc": "2.0", "id": 1, "method": "eth_sendUserOperation",
-                "params": [wire, addresses::ENTRY_POINT],
+                "params": [wire, aa.entry_point],
             }))
             .send()
             .await
@@ -1311,6 +1338,9 @@ mod tests {
             auth_url: stub.clone(),
             bundler_url: stub,
             link_path,
+            // The flow under test is driven against a local stand-in with the
+            // earlier book's contracts as fixed inputs.
+            aa_stack: Some(crate::services::retired_book_vectors::smart_wallet_stack()),
         };
         svc.save_link(&link).expect("save link");
         (svc, wallet, seen, dir)
@@ -1384,6 +1414,52 @@ mod tests {
             .send_sponsored(&recipient(), 1, Vec::new())
             .await
             .is_ok());
+    }
+
+    /// On this network (the vendored book lists no Kernel wallet contracts)
+    /// a sponsored send stops with the named error before anything is read
+    /// from the RPC, signed, or sent to the bundler.
+    #[tokio::test]
+    async fn send_sponsored_says_not_on_this_network_and_sends_nothing() {
+        let (mut svc, _wallet, seen, _dir) = sponsored_fixture(addresses::CHAIN_ID).await;
+        svc.aa_stack = SmartWalletStack::resolve().ok();
+        assert!(
+            svc.aa_stack.is_none(),
+            "the vendored book lists no Kernel wallet contracts"
+        );
+        match svc.send_sponsored(&recipient(), 1, Vec::new()).await {
+            Err(AppError::NotOnThisNetwork { contract, chain_id }) => {
+                assert_eq!(chain_id, addresses::CHAIN_ID);
+                assert!(contract.contains("CitratePaymaster"), "{contract}");
+            }
+            other => panic!("expected NotOnThisNetwork, got {other:?}"),
+        }
+        assert!(
+            seen.lock().expect("stub log").is_empty(),
+            "nothing may reach the RPC or the bundler: {:?}",
+            seen.lock().expect("stub log")
+        );
+    }
+
+    /// Linking stops with the same named error before the key lookup and the
+    /// sign-in, and writes no link file.
+    #[tokio::test]
+    async fn link_says_not_on_this_network_before_sign_in() {
+        let (mut svc, _wallet, seen, dir) = sponsored_fixture(addresses::CHAIN_ID).await;
+        svc.aa_stack = None;
+        svc.link_path = dir.path().join("fresh_link.json");
+        match svc.link(LINKED_EOA).await {
+            Err(AppError::NotOnThisNetwork { contract, .. }) => {
+                assert!(contract.contains("CitrateWalletFactory"), "{contract}")
+            }
+            other => panic!("expected NotOnThisNetwork, got {other:?}"),
+        }
+        assert!(svc.load_link().is_none(), "no link may be persisted");
+        assert!(seen.lock().expect("stub log").is_empty());
+        assert!(matches!(
+            svc.smart_wallet_availability(),
+            Err(AppError::NotOnThisNetwork { .. })
+        ));
     }
 
     /// `CitrateLinkService::new` is where the `CITRATE_AUTH_URL` /

@@ -32,6 +32,11 @@ pub enum AppError {
         reason: String,
     },
 
+    /// The address book of the network this build talks to does not list the
+    /// contract a feature needs. Named, so the UI can say which one.
+    #[error("{contract} is not on this network (chain {chain_id})")]
+    NotOnThisNetwork { contract: String, chain_id: u64 },
+
     #[error("Insufficient funds: have {have}, need {need}")]
     InsufficientFunds { have: String, need: String },
 

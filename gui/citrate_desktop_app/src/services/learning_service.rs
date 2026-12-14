@@ -66,20 +66,24 @@ impl RpcLearningBackend {
     }
 }
 
-/// LearningPool contract address on chain 40204 (r1007 root book, citrate-chain
-/// #466 @ 02aa3f89; unchanged from r1006). Pinned to the vendored book by
-/// `learning_addresses_match_the_vendored_book`.
-const LEARNING_CONTRACT: Option<&str> = Some("0xba5c9c886d65a969d02e40d7fbbade316ad81e66");
-/// ContributionAccounting contract address (r1007 root book).
-const CONTRIBUTION_CONTRACT: Option<&str> = Some("0x621395beb46a6f59c0e3a94ba5248db94af1896f");
+/// LearningPool from the vendored address book; `None` when it is not on this
+/// network. The book is the only place the address is written.
+fn learning_contract() -> Option<&'static str> {
+    super::network_book::lookup("LearningPool")
+}
+
+/// ContributionAccounting, on the same terms.
+fn contribution_contract() -> Option<&'static str> {
+    super::network_book::lookup("ContributionAccounting")
+}
 
 #[async_trait::async_trait]
 impl LearningBackend for RpcLearningBackend {
     /// Data source: LearningPool.getPool() via eth_call (when deployed)
     async fn list_pools(&self) -> Result<Vec<PoolInfo>, AppError> {
-        let contract = match LEARNING_CONTRACT {
+        let contract = match learning_contract() {
             Some(addr) => addr,
-            None => return Ok(Vec::new()), // Contract not deployed — honest empty
+            None => return Ok(Vec::new()), // not on this network: no read, empty list
         };
         // Query nextPoolId() to see how many pools exist
         // selector: cast sig "nextPoolId()" = 0x18e56131
@@ -116,10 +120,10 @@ impl LearningBackend for RpcLearningBackend {
     async fn get_pool(&self, pool_id: &str) -> Result<PoolInfo, AppError> {
         Err(AppError::ChainQuery(format!(
             "Learning pools {}: pool '{}' not available",
-            if LEARNING_CONTRACT.is_some() {
+            if learning_contract().is_some() {
                 "query failed"
             } else {
-                "not deployed on this network"
+                "are not on this network"
             },
             pool_id
         )))
@@ -131,16 +135,16 @@ impl LearningBackend for RpcLearningBackend {
     }
 
     async fn get_epoch_status(&self, _pool_id: &str) -> Result<EpochStatus, AppError> {
-        Err(AppError::ChainQuery(if LEARNING_CONTRACT.is_some() {
+        Err(AppError::ChainQuery(if learning_contract().is_some() {
             "Epoch query not yet implemented".to_string()
         } else {
-            "Learning pools not deployed on this network".to_string()
+            "Learning pools are not on this network".to_string()
         }))
     }
 
     /// Data source: ContributionAccounting.getScore(address) via eth_call
     async fn get_earnings(&self, _address: &str) -> Result<String, AppError> {
-        if CONTRIBUTION_CONTRACT.is_none() {
+        if contribution_contract().is_none() {
             return Ok("0".to_string());
         }
         Ok("0".to_string()) // Requires ABI encoding of address param
@@ -229,31 +233,33 @@ impl LearningService {
 mod tests {
     use super::*;
 
-    /// The live-service addresses must equal the vendored canonical book
-    /// (`gui/citrate_native/src/generated/addresses.json`), so a reroll cannot
-    /// leave them pointing at a contract with no code.
+    /// The addresses are whatever the vendored book says
+    /// (`gui/citrate_native/src/generated/addresses.json`); on this network
+    /// the book lists neither contract.
     #[test]
-    fn learning_addresses_match_the_vendored_book() {
-        let book: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../citrate_native/src/generated/addresses.json"
-        ))
-        .expect("vendored book parses");
-        assert_eq!(book["chainId"].as_u64(), Some(40204));
-        for (name, ours) in [
-            ("LearningPool", LEARNING_CONTRACT),
-            ("ContributionAccounting", CONTRIBUTION_CONTRACT),
-        ] {
-            let canon = book["contracts"][name]
-                .as_str()
-                .unwrap_or_default()
-                .to_lowercase();
-            assert!(!canon.is_empty(), "{name} missing from the vendored book");
-            assert_eq!(
-                Some(canon.as_str()),
-                ours,
-                "{name} drifted from the vendored book"
-            );
-        }
+    fn learning_addresses_come_from_the_vendored_book() {
+        use crate::services::network_book;
+        assert_eq!(learning_contract(), network_book::lookup("LearningPool"));
+        assert_eq!(
+            contribution_contract(),
+            network_book::lookup("ContributionAccounting")
+        );
+        assert_eq!(learning_contract(), None);
+        assert_eq!(contribution_contract(), None);
+    }
+
+    /// With no LearningPool on this network the backend makes no request (the
+    /// endpoint refuses connections and the calls still answer at once) and
+    /// says so by name where a pool was asked for.
+    #[tokio::test]
+    async fn learning_backend_says_not_on_this_network() {
+        let backend = RpcLearningBackend::new("http://127.0.0.1:1");
+        assert!(backend.list_pools().await.expect("empty list").is_empty());
+        let err = backend.get_pool("p1").await.expect_err("no pools here");
+        assert!(err.to_string().contains("not on this network"), "{err}");
+        let err = backend.get_epoch_status("p1").await.expect_err("no pools");
+        assert!(err.to_string().contains("not on this network"), "{err}");
+        assert_eq!(backend.get_earnings("0x00").await.expect("zero"), "0");
     }
 
     fn test_service() -> LearningService {

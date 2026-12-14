@@ -1,15 +1,22 @@
 //! Institutional vault + cashout service.
 //!
-//! Data source: InstitutionalVault and CashoutRequest (r1007 root book, see the constants below)
+//! Data source: InstitutionalVault and CashoutRequest (addresses from the vendored book)
 //! via eth_call on chain 40204.
 
 use super::abi;
 use crate::error::AppError;
+use crate::services::network_book;
 
-/// Contract addresses on chain 40204 (r1007 root book, citrate-chain #466 @ 02aa3f89; unchanged from r1006).
-/// Pinned to the vendored book by `edu_addresses_match_the_vendored_book`.
-pub(super) const VAULT_ADDRESS: &str = "0x9fea5d6bcfa82fa5879a7061381b40647aa67938";
-pub(super) const CASHOUT_ADDRESS: &str = "0x82775eadc5803861f99d90b43dc6ebc0390edaff";
+/// InstitutionalVault from the vendored address book, or the named
+/// not-on-this-network error when the book does not list it.
+pub(super) fn vault_address() -> Result<&'static str, AppError> {
+    network_book::require("InstitutionalVault")
+}
+
+/// CashoutRequest, on the same terms.
+pub(super) fn cashout_address() -> Result<&'static str, AppError> {
+    network_book::require("CashoutRequest")
+}
 
 /// Vault status summary.
 #[derive(Debug, Clone)]
@@ -131,24 +138,24 @@ impl InstitutionalBackend for RpcInstitutionalBackend {
     async fn get_vault_status(&self) -> Result<VaultStatus, AppError> {
         // threshold() — selector: cast sig "threshold()"
         let threshold_data = abi::encode_call("threshold()");
-        let threshold_hex = self.eth_call(VAULT_ADDRESS, &threshold_data).await?;
+        let threshold_hex = self.eth_call(vault_address()?, &threshold_data).await?;
         let threshold = abi::decode_uint64(&threshold_hex).unwrap_or(0);
 
         // signerCount() — selector
         let count_data = abi::encode_call("signerCount()");
-        let count_hex = self.eth_call(VAULT_ADDRESS, &count_data).await?;
+        let count_hex = self.eth_call(vault_address()?, &count_data).await?;
         let signer_count = abi::decode_uint64(&count_hex).unwrap_or(0);
 
         // isPaused()
         let paused_data = abi::encode_call("isPaused()");
-        let paused_hex = self.eth_call(VAULT_ADDRESS, &paused_data).await?;
+        let paused_hex = self.eth_call(vault_address()?, &paused_data).await?;
         let is_paused = abi::decode_bool(&paused_hex);
 
         // eth_getBalance for vault
         let balance_body = serde_json::json!({
             "jsonrpc": "2.0",
             "method": "eth_getBalance",
-            "params": [VAULT_ADDRESS, "latest"],
+            "params": [vault_address()?, "latest"],
             "id": 2,
         });
         let balance_resp = self
@@ -170,7 +177,7 @@ impl InstitutionalBackend for RpcInstitutionalBackend {
             .to_string();
 
         Ok(VaultStatus {
-            address: VAULT_ADDRESS.to_string(),
+            address: vault_address()?.to_string(),
             threshold,
             signer_count,
             is_paused,
@@ -182,14 +189,14 @@ impl InstitutionalBackend for RpcInstitutionalBackend {
     async fn is_signer(&self, address: &str) -> Result<bool, AppError> {
         let data =
             abi::encode_call_address("isSigner(address)", address).map_err(AppError::ChainQuery)?;
-        let result = self.eth_call(VAULT_ADDRESS, &data).await?;
+        let result = self.eth_call(vault_address()?, &data).await?;
         Ok(abi::decode_bool(&result))
     }
 
     /// Data source: InstitutionalVault.isPaused() via eth_call
     async fn is_paused(&self) -> Result<bool, AppError> {
         let data = abi::encode_call("isPaused()");
-        let result = self.eth_call(VAULT_ADDRESS, &data).await?;
+        let result = self.eth_call(vault_address()?, &data).await?;
         Ok(abi::decode_bool(&result))
     }
 
@@ -197,17 +204,17 @@ impl InstitutionalBackend for RpcInstitutionalBackend {
     async fn get_cashout_status(&self, cashout_id: u64) -> Result<CashoutInfo, AppError> {
         // getRequestStatus(uint256)
         let status_data = abi::encode_call_uint256("getRequestStatus(uint256)", cashout_id);
-        let status_hex = self.eth_call(CASHOUT_ADDRESS, &status_data).await?;
+        let status_hex = self.eth_call(cashout_address()?, &status_data).await?;
         let status_code = abi::decode_uint8(&status_hex).unwrap_or(255);
 
         // getRequestTeacher(uint256)
         let teacher_data = abi::encode_call_uint256("getRequestTeacher(uint256)", cashout_id);
-        let teacher_hex = self.eth_call(CASHOUT_ADDRESS, &teacher_data).await?;
+        let teacher_hex = self.eth_call(cashout_address()?, &teacher_data).await?;
         let teacher = abi::decode_address(&teacher_hex);
 
         // getRequestAmount(uint256)
         let amount_data = abi::encode_call_uint256("getRequestAmount(uint256)", cashout_id);
-        let amount_hex = self.eth_call(CASHOUT_ADDRESS, &amount_data).await?;
+        let amount_hex = self.eth_call(cashout_address()?, &amount_data).await?;
         let amount = abi::decode_uint256(&amount_hex).unwrap_or(0);
 
         Ok(CashoutInfo {
@@ -222,7 +229,7 @@ impl InstitutionalBackend for RpcInstitutionalBackend {
     /// Data source: CashoutRequest.getSaltUsdRate() via eth_call
     async fn get_salt_usd_rate(&self) -> Result<u64, AppError> {
         let data = abi::encode_call("getSaltUsdRate()");
-        let result = self.eth_call(CASHOUT_ADDRESS, &data).await?;
+        let result = self.eth_call(cashout_address()?, &data).await?;
         abi::decode_uint64(&result)
             .ok_or_else(|| AppError::ChainQuery("Failed to decode SALT/USD rate".to_string()))
     }

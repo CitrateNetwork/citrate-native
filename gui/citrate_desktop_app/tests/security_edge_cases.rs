@@ -929,6 +929,10 @@ fn test_error_matches_exhaustively() {
             method: "".into(),
             reason: "".into(),
         },
+        AppError::NotOnThisNetwork {
+            contract: "".into(),
+            chain_id: 0,
+        },
         AppError::InsufficientFunds {
             have: "".into(),
             need: "".into(),
@@ -973,6 +977,9 @@ fn test_error_matches_exhaustively() {
                 reason,
             } => {
                 let _ = (contract, method, reason);
+            }
+            AppError::NotOnThisNetwork { contract, chain_id } => {
+                let _ = (contract, chain_id);
             }
             AppError::InsufficientFunds { have, need } => {
                 let _ = (have, need);

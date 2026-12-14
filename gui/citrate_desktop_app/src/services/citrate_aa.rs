@@ -18,20 +18,69 @@
 
 use sha3::{Digest, Keccak256};
 
-/// Canonical chain-40204 AA addresses.
-/// Source: citrate-chain `contracts/addresses/40204.json` → `aaStack`
-/// (r1007 root book, citrate-chain PR #466 @ 02aa3f89, unchanged from
-/// r1006; live genesis 0xcf686345…6631). Cross-checked against the vendored
-/// book by `aa_constants_match_the_vendored_book` below.
+use super::network_book;
+use crate::error::AppError;
+
+/// The chain the smart-wallet helpers sign for.
 pub mod addresses {
     pub const CHAIN_ID: u64 = 40204;
-    pub const ENTRY_POINT: &str = "0x97d5391a647429233e202f99231743c53a648f3c";
-    pub const FACTORY: &str = "0x6ee3b59099c9c812cdf1c9e7e6ff166b2558434c";
-    pub const WALLET_IMPL: &str = "0x2d742b98d867fc7363f530dd6d756622e4eb768d";
-    pub const PAYMASTER: &str = "0x5a1e2d73f8154a01a78b56e551c977cb8327ff56";
-    pub const ECDSA_VALIDATOR: &str = "0xd2d35421379ae5b461e216bfcdd1b7e6a64bbc40";
-    pub const WEBAUTHN_VALIDATOR: &str = "0x0f421a99a0b8f6138dea12f45a523cb896d09fc7";
-    pub const GUARDIAN_RECOVERY: &str = "0x0a909769160c1945401b8f37a9310d37dbb6a891";
+}
+
+/// The Citrate smart-wallet (Kernel) contracts the identity link and the
+/// sponsored send need, resolved from the vendored address book.
+///
+/// There is no literal fallback: when the book of this network does not list
+/// one of them, [`SmartWalletStack::resolve`] returns
+/// [`AppError::NotOnThisNetwork`] naming what is absent, and the caller stops
+/// before any login, signature or network request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmartWalletStack {
+    pub entry_point: String,
+    pub factory: String,
+    pub wallet_impl: String,
+    pub paymaster: String,
+    pub ecdsa_validator: String,
+}
+
+impl SmartWalletStack {
+    /// Book names, in the order of the fields above.
+    pub const REQUIRED: [&'static str; 5] = [
+        "EntryPoint",
+        "CitrateWalletFactory",
+        "CitrateWallet",
+        "CitratePaymaster",
+        "CitrateECDSAValidator",
+    ];
+
+    pub fn from_book(book: &network_book::Book) -> Result<Self, AppError> {
+        if book.chain_id() != addresses::CHAIN_ID {
+            return Err(AppError::Config(format!(
+                "address book is for chain {}, the smart-wallet helpers sign for chain {}",
+                book.chain_id(),
+                addresses::CHAIN_ID
+            )));
+        }
+        let missing = book.missing(&Self::REQUIRED);
+        if !missing.is_empty() {
+            return Err(AppError::NotOnThisNetwork {
+                contract: format!("the Citrate smart wallet ({})", missing.join(", ")),
+                chain_id: book.chain_id(),
+            });
+        }
+        let get = |name: &str| book.require(name).map(str::to_string);
+        Ok(Self {
+            entry_point: get(Self::REQUIRED[0])?,
+            factory: get(Self::REQUIRED[1])?,
+            wallet_impl: get(Self::REQUIRED[2])?,
+            paymaster: get(Self::REQUIRED[3])?,
+            ecdsa_validator: get(Self::REQUIRED[4])?,
+        })
+    }
+
+    /// From the vendored book of the network this build talks to.
+    pub fn resolve() -> Result<Self, AppError> {
+        Self::from_book(network_book::vendored()?)
+    }
 }
 
 /// Selectors verified with `cast sig` against the canonical signatures.
@@ -360,6 +409,7 @@ pub fn get_nonce_calldata(sender: &str) -> Result<Vec<u8>, AaError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::retired_book_vectors as retired;
 
     // Vector sources (no mocks):
     //  - prediction: LIVE chain-40204 eth_call captures, 2026-06-11
@@ -408,7 +458,7 @@ mod tests {
     fn prediction_matches_the_live_factory() {
         let mut user1 = [0u8; 32];
         user1.copy_from_slice(&hex::decode("11".repeat(32)).expect("hex"));
-        let got = predict_wallet_address(addresses::FACTORY, addresses::WALLET_IMPL, &user1)
+        let got = predict_wallet_address(retired::FACTORY, retired::WALLET_IMPL, &user1)
             .expect("prediction");
         // LIVE factory predictAddress(bytes32) via eth_call on rpc.citrate.ai
         // (r1006 2026-11-09; re-checked on r1007, genesis 0xcf68…6631,
@@ -416,7 +466,7 @@ mod tests {
         assert_eq!(got, "0x7aff9d227f48b693dd7ee281c3d559be322dfe27");
 
         let uuid_id = uuid_to_user_id(UUID).expect("uuid");
-        let got2 = predict_wallet_address(addresses::FACTORY, addresses::WALLET_IMPL, &uuid_id)
+        let got2 = predict_wallet_address(retired::FACTORY, retired::WALLET_IMPL, &uuid_id)
             .expect("prediction");
         assert_eq!(got2, "0x2b3a599c3c144f9e24add67189fb7fa7e7485270");
     }
@@ -428,8 +478,8 @@ mod tests {
         )
         .expect("install data");
         assert_eq!(expect_hex(&install), format!("{}02", strip0x(OWNER)));
-        let calldata = encode_initialize(addresses::ECDSA_VALIDATOR, &install).expect("initialize");
-        let expected = "3c3b752b01d2d35421379ae5b461e216bfcdd1b7e6a64bbc400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000e0000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000158ba1f109551bd432803012645ac136ddd64dba7202000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+        let calldata = encode_initialize(retired::ECDSA_VALIDATOR, &install).expect("initialize");
+        let expected = retired::INITIALIZE_CALLDATA;
         assert_eq!(expect_hex(&calldata), expected);
     }
 
@@ -438,20 +488,15 @@ mod tests {
         let mut user = [0u8; 32];
         user.copy_from_slice(&hex::decode("11".repeat(32)).expect("hex"));
         let install = ecdsa_install_data(OWNER, ECDSA_SOURCE_GUI_NATIVE).expect("install");
-        let init = encode_initialize(addresses::ECDSA_VALIDATOR, &install).expect("init");
+        let init = encode_initialize(retired::ECDSA_VALIDATOR, &install).expect("init");
         let sig = vec![0x22u8; 65];
-        let calldata = encode_deploy_for(
-            &user,
-            addresses::ECDSA_VALIDATOR,
-            &init,
-            1_780_000_000,
-            &sig,
-        )
-        .expect("deployFor");
+        let calldata =
+            encode_deploy_for(&user, retired::ECDSA_VALIDATOR, &init, 1_780_000_000, &sig)
+                .expect("deployFor");
         let h = expect_hex(&calldata);
         assert!(h.starts_with("89ebe13b"));
         assert!(h.contains(&"11".repeat(32)));
-        assert!(h.contains(strip0x(addresses::ECDSA_VALIDATOR)));
+        assert!(h.contains(strip0x(retired::ECDSA_VALIDATOR)));
         assert!(h.contains(&"22".repeat(65)));
     }
 
@@ -489,7 +534,7 @@ mod tests {
             gas_fees: pack_pair128(1_000_000_000, 2_000_000_000),
             paymaster_and_data: &[],
         };
-        let h = get_user_op_hash(&op, addresses::ENTRY_POINT, addresses::CHAIN_ID).expect("hash");
+        let h = get_user_op_hash(&op, retired::ENTRY_POINT, addresses::CHAIN_ID).expect("hash");
         // LIVE EntryPoint getUserOpHash via eth_call on rpc.citrate.ai
         // (r1006 2026-11-09; re-checked on r1007, genesis 0xcf68…6631,
         // 2026-11-29), ERC-4337 v0.7 packing, with the user1 prediction as
@@ -500,35 +545,55 @@ mod tests {
         );
     }
 
-    /// The constants above must equal the vendored canonical book's aaStack
-    /// (`gui/citrate_native/src/generated/addresses.json`, refreshed by
-    /// `scripts/sync-addresses.sh`), so a reroll cannot leave them stale.
+    /// The book of this network does not list the Kernel wallet contracts,
+    /// so the stack is a named not-on-this-network error. Nothing falls back
+    /// to an address from the book before it.
     #[test]
-    fn aa_constants_match_the_vendored_book() {
-        let book: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../citrate_native/src/generated/addresses.json"
-        ))
-        .expect("vendored book parses");
-        assert_eq!(book["chainId"].as_u64(), Some(addresses::CHAIN_ID));
-        let aa = &book["aaStack"];
-        for (name, ours) in [
-            ("EntryPoint", addresses::ENTRY_POINT),
-            ("CitrateWalletFactory", addresses::FACTORY),
-            ("CitrateWallet", addresses::WALLET_IMPL),
-            ("CitratePaymaster", addresses::PAYMASTER),
-            ("CitrateECDSAValidator", addresses::ECDSA_VALIDATOR),
-            ("WebAuthnP256Validator", addresses::WEBAUTHN_VALIDATOR),
-            ("GuardianRecoveryModule", addresses::GUARDIAN_RECOVERY),
-        ] {
-            let canon = aa[name].as_str().unwrap_or_default().to_lowercase();
-            assert_eq!(canon, ours, "{name} drifted from the vendored book");
+    fn the_smart_wallet_stack_is_not_on_this_network() {
+        match SmartWalletStack::resolve() {
+            Err(AppError::NotOnThisNetwork { contract, chain_id }) => {
+                assert_eq!(chain_id, addresses::CHAIN_ID);
+                assert_eq!(
+                    contract,
+                    "the Citrate smart wallet (CitrateWalletFactory, CitrateWallet, \
+                     CitratePaymaster, CitrateECDSAValidator)"
+                );
+            }
+            other => panic!("expected NotOnThisNetwork, got {other:?}"),
         }
+    }
+
+    /// With a book that lists all five, the stack is exactly the book's
+    /// entries (lower-cased), in field order.
+    #[test]
+    fn the_smart_wallet_stack_is_read_from_the_book() {
+        let json = format!(
+            r#"{{"chainId":40204,"contracts":{{"EntryPoint":"{}","CitrateWalletFactory":"{}",
+                "CitrateWallet":"{}","CitratePaymaster":"{}","CitrateECDSAValidator":"{}"}}}}"#,
+            retired::ENTRY_POINT.to_uppercase().replace("0X", "0x"),
+            retired::FACTORY,
+            retired::WALLET_IMPL,
+            retired::PAYMASTER,
+            retired::ECDSA_VALIDATOR,
+        );
+        let book = network_book::Book::parse(&json).expect("fixture book");
+        let stack = SmartWalletStack::from_book(&book).expect("all five listed");
+        assert_eq!(stack, retired::smart_wallet_stack());
+    }
+
+    #[test]
+    fn a_book_for_another_chain_is_refused() {
+        let book = network_book::Book::parse(r#"{"chainId":1,"contracts":{}}"#).expect("parses");
+        assert!(matches!(
+            SmartWalletStack::from_book(&book),
+            Err(AppError::Config(_))
+        ));
     }
 
     #[test]
     fn paymaster_data_puts_the_category_at_offset_52() {
-        let pmd = pack_paymaster_and_data(addresses::PAYMASTER, 60_000, 40_000, 2)
-            .expect("paymaster data");
+        let pmd =
+            pack_paymaster_and_data(retired::PAYMASTER, 60_000, 40_000, 2).expect("paymaster data");
         assert_eq!(pmd.len(), 53);
         assert_eq!(pmd[52], 2);
     }

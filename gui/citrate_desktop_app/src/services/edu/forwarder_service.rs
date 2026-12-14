@@ -1,21 +1,19 @@
 //! Meta-transaction forwarder service.
 //!
-//! Data source: EduForwarder (r1007 root book) via eth_call on chain 40204.
+//! Data source: EduForwarder (address from the vendored book) via eth_call on chain 40204.
 //! Constructs ForwardRequest structs for student sponsored transactions.
 //! Manages nonce tracking and device binding validation.
 
 use super::abi;
 use crate::error::AppError;
+use crate::services::network_book;
 
-/// Forwarder (EIP-2771) contract address on chain 40204.
-///
-/// RM-E.4 / GUI_NATIVE-2026-05-31-007: the single canonical Forwarder
-/// address. The on-chain deployment record is now the r1007 root book's
-/// `EduForwarder` (citrate-chain #466 @ 02aa3f89, unchanged from r1006); the pre-r1006 value
-/// 0xcb5fcad3…056583e has no code on the live chain.
-/// `forwarder_address_matches_canonical` and
-/// `edu_addresses_match_the_vendored_book` pin it to the vendored book.
-pub(super) const FORWARDER_ADDRESS: &str = "0x9fb93ee5607accb7ac3cff7987f2ed9528caacce";
+/// EduForwarder (EIP-2771) from the vendored address book, or the named
+/// not-on-this-network error when the book does not list it. The book is the
+/// only place the address is written.
+pub(super) fn forwarder_address() -> Result<&'static str, AppError> {
+    network_book::require("EduForwarder")
+}
 
 /// A meta-transaction forward request matching the Solidity struct.
 #[derive(Debug, Clone)]
@@ -75,10 +73,11 @@ impl RpcForwarderBackend {
     }
 
     async fn eth_call(&self, data: &str) -> Result<String, AppError> {
+        let to = forwarder_address()?;
         let body = serde_json::json!({
             "jsonrpc": "2.0",
             "method": "eth_call",
-            "params": [{"to": FORWARDER_ADDRESS, "data": data}, "latest"],
+            "params": [{"to": to, "data": data}, "latest"],
             "id": 1,
         });
 
@@ -106,7 +105,7 @@ impl RpcForwarderBackend {
                     .and_then(|m| m.as_str())
                     .unwrap_or("unknown error");
                 AppError::ContractCall {
-                    contract: FORWARDER_ADDRESS.to_string(),
+                    contract: to.to_string(),
                     method: data[..10.min(data.len())].to_string(),
                     reason: err_msg.to_string(),
                 }
@@ -312,18 +311,19 @@ mod tests {
         );
     }
 
+    /// The forwarder address is whatever the vendored book says, and when
+    /// the book does not list it the answer is the named error.
     #[test]
-    fn forwarder_address_matches_canonical() {
-        assert_eq!(
-            FORWARDER_ADDRESS, "0x9fb93ee5607accb7ac3cff7987f2ed9528caacce",
-            "Forwarder address drifted — re-confirm the canonical chain-40204 \
-             deployment before changing it (GUI_NATIVE-007)"
-        );
-        // Sanity: 0x + 40 lowercase hex.
-        assert!(FORWARDER_ADDRESS.starts_with("0x"));
-        assert_eq!(FORWARDER_ADDRESS.len(), 42);
-        assert!(FORWARDER_ADDRESS[2..]
-            .chars()
-            .all(|c| c.is_ascii_hexdigit()));
+    fn forwarder_address_comes_from_the_book() {
+        match (
+            crate::services::network_book::lookup("EduForwarder"),
+            forwarder_address(),
+        ) {
+            (Some(book), Ok(ours)) => assert_eq!(book, ours),
+            (None, Err(AppError::NotOnThisNetwork { contract, .. })) => {
+                assert_eq!(contract, "EduForwarder")
+            }
+            other => panic!("book and helper disagree: {other:?}"),
+        }
     }
 }

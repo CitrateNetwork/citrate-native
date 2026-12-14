@@ -3627,7 +3627,7 @@ fn main() {
                 let status = if market_addr.is_some() {
                     "Marketplace live"
                 } else {
-                    "Marketplace not deployed on this network"
+                    "Compute marketplace is not on this network"
                 };
 
                 // Also read isRegistered so the button flips immediately.
@@ -4298,7 +4298,7 @@ fn main() {
                             };
                             if !has_addresses {
                                 ui.set_compute_contract_status(
-                                    "Marketplace not deployed on this network".into(),
+                                    "Compute marketplace is not on this network".into(),
                                 );
                                 ui.set_compute_provider_status("—".into());
                                 ui.set_compute_active_jobs(0);
@@ -4494,7 +4494,7 @@ fn main() {
                             ui.set_learning_contract_status(if has_pool_addr {
                                 "LearningPool live".into()
                             } else {
-                                "LearningPool not deployed on this network".into()
+                                "LearningPool is not on this network".into()
                             });
                             ui.set_learning_pool_count(pool_count as i32);
                             ui.set_learning_is_member(is_member);
@@ -5003,8 +5003,14 @@ fn main() {
     // --- EW-S1 WP-8: Citrate identity link ---
     // Data sources: auth.citrate.ai OIDC + /aa/enroll-validator;
     // chain RPC eth_getCode/eth_call; bundler.citrate.ai for UserOps.
-    // Hydrate persisted link state at startup.
-    if let Some(link) = citrate_link.load_link() {
+    // Hydrate persisted link state at startup. When the address book of this
+    // network lists no smart-wallet contracts, say so and show no wallet: a
+    // link persisted on an earlier network is not an account here.
+    if let Err(why) = citrate_link.smart_wallet_availability() {
+        ui.set_wallet_citrate_link_status(
+            format!("{why}. Linking and sponsored sends are off.").into(),
+        );
+    } else if let Some(link) = citrate_link.load_link() {
         ui.set_wallet_citrate_smart_wallet(link.smart_wallet.clone().into());
         ui.set_wallet_citrate_tier(link.tier.clone().into());
         ui.set_wallet_citrate_role(link.citrate_role.clone().unwrap_or_default().into());
@@ -6615,8 +6621,11 @@ fn main() {
                         move || {
                             if let Some(ui) = ui_w.upgrade() {
                                 ui.set_learning_pool_status(
-                                    format!("LearningPool not deployed on chain {}", chain_id)
-                                        .into(),
+                                    format!(
+                                        "LearningPool is not on this network (chain {})",
+                                        chain_id
+                                    )
+                                    .into(),
                                 );
                             }
                         }
@@ -6966,8 +6975,11 @@ fn main() {
                         move || {
                             if let Some(ui) = ui_w.upgrade() {
                                 ui.set_create_pool_status(
-                                    format!("LearningPool not deployed on chain {}", chain_id)
-                                        .into(),
+                                    format!(
+                                        "LearningPool is not on this network (chain {})",
+                                        chain_id
+                                    )
+                                    .into(),
                                 );
                             }
                         }
@@ -7244,7 +7256,10 @@ fn main() {
             let chain_id = core.config.read().await.chain_id;
             let Some(market_addr) = marketplace_client::compute_marketplace_address(chain_id)
             else {
-                let msg = format!("ComputeMarketplace not deployed on chain {}", chain_id);
+                let msg = format!(
+                    "ComputeMarketplace is not on this network (chain {})",
+                    chain_id
+                );
                 let _ = slint::invoke_from_event_loop({
                     let ui_w = ui_w.clone();
                     move || {
