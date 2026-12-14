@@ -21,3 +21,6 @@ if [ ! -f "$TOOL" ]; then
   echo "[address-drift] citrate-chain not found at $CHAIN (set CITRATE_CHAIN_DIR)"; exit 2
 fi
 node "$TOOL" check "$VENDORED" --canonical "$CANON"
+# The tool walks the canonical names. The exact comparison also catches a name the
+# canonical book no longer lists and a different block-0 hash.
+CITRATE_CHAIN_DIR="$CHAIN" bash "$HERE/scripts/sync-addresses.sh" --check
