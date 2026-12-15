@@ -28,6 +28,7 @@ const ADDRESS_TABLE_JSON: &str = include_str!(concat!(
 struct CanonicalTable {
     chain_id: u64,
     contracts: HashMap<String, String>,
+    #[serde(default)]
     aa_stack: HashMap<String, String>,
 }
 

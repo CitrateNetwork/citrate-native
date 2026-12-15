@@ -16,9 +16,13 @@ pub mod chat_service;
 pub mod compute_service;
 pub mod edu;
 pub mod learning_service;
+// The one address source: the vendored book of the network this build talks to.
 pub mod mcp_host;
 pub mod model_service;
+pub mod network_book;
 pub mod relay_service;
+#[cfg(test)]
+pub(crate) mod retired_book_vectors;
 // EW-S1 WP-8: ERC-4337/Kernel helpers for the Citrate identity link.
 pub mod citrate_aa;
 pub mod citrate_link_service;

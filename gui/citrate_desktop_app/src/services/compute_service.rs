@@ -57,17 +57,18 @@ impl RpcComputeBackend {
     }
 }
 
-/// ComputeMarketplace contract address on chain 40204 (r1007 root book,
-/// citrate-chain #466 @ 02aa3f89; unchanged from r1006). Pinned to the vendored book by
-/// `compute_address_matches_the_vendored_book`.
-const COMPUTE_CONTRACT: Option<&str> = Some("0x2fec2ac1dde3a1a749c84d487738904cd2ed50c2");
+/// ComputeMarketplace from the vendored address book; `None` when it is not on
+/// this network. The book is the only place the address is written.
+fn compute_contract() -> Option<&'static str> {
+    super::network_book::lookup("ComputeMarketplace")
+}
 
 #[async_trait::async_trait]
 impl ComputeBackend for RpcComputeBackend {
     /// Data source: ComputeMarketplace.getProviderCount() via eth_call
     /// Selector: 0x46ce4175
     async fn list_jobs(&self) -> Result<Vec<ComputeJob>, AppError> {
-        let contract = match COMPUTE_CONTRACT {
+        let contract = match compute_contract() {
             Some(addr) => addr,
             None => return Ok(Vec::new()),
         };
@@ -112,7 +113,7 @@ impl ComputeBackend for RpcComputeBackend {
 
     /// Data source: ComputeMarketplace.getProviderCount() via eth_call
     async fn list_providers(&self) -> Result<Vec<ProviderInfo>, AppError> {
-        let contract = match COMPUTE_CONTRACT {
+        let contract = match compute_contract() {
             Some(addr) => addr,
             None => return Ok(Vec::new()),
         };
@@ -148,22 +149,22 @@ impl ComputeBackend for RpcComputeBackend {
     async fn get_job(&self, job_id: &str) -> Result<ComputeJob, AppError> {
         Err(AppError::ChainQuery(format!(
             "Compute marketplace {}: job '{}' not available",
-            if COMPUTE_CONTRACT.is_some() {
+            if compute_contract().is_some() {
                 "query failed"
             } else {
-                "not deployed on this network"
+                "is not on this network"
             },
             job_id
         )))
     }
 
     async fn post_job(&self, _model_id: &str, _budget: &str) -> Result<String, AppError> {
-        match COMPUTE_CONTRACT {
+        match compute_contract() {
             Some(_) => Err(AppError::ChainQuery(
                 "Job posting requires wallet signing — use the GUI".to_string(),
             )),
             None => Err(AppError::ChainQuery(
-                "Compute marketplace not yet deployed on this network".to_string(),
+                "Compute marketplace is not on this network".to_string(),
             )),
         }
     }
@@ -241,29 +242,30 @@ impl ComputeService {
 mod tests {
     use super::*;
 
-    /// The live-service address must equal the vendored canonical book
-    /// (`gui/citrate_native/src/generated/addresses.json`), so a reroll cannot
-    /// leave it pointing at a contract with no code.
+    /// The address is whatever the vendored book says
+    /// (`gui/citrate_native/src/generated/addresses.json`); on this network
+    /// the book does not list a ComputeMarketplace.
     #[test]
-    fn compute_address_matches_the_vendored_book() {
-        let book: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../citrate_native/src/generated/addresses.json"
-        ))
-        .expect("vendored book parses");
-        assert_eq!(book["chainId"].as_u64(), Some(40204));
-        let canon = book["contracts"]["ComputeMarketplace"]
-            .as_str()
-            .unwrap_or_default()
-            .to_lowercase();
-        assert!(
-            !canon.is_empty(),
-            "ComputeMarketplace missing from the vendored book"
-        );
+    fn compute_address_comes_from_the_vendored_book() {
         assert_eq!(
-            Some(canon.as_str()),
-            COMPUTE_CONTRACT,
-            "ComputeMarketplace drifted from the vendored book"
+            compute_contract(),
+            crate::services::network_book::lookup("ComputeMarketplace")
         );
+        assert_eq!(compute_contract(), None);
+    }
+
+    /// With no ComputeMarketplace on this network the backend makes no
+    /// request (the endpoint refuses connections and the calls still answer
+    /// at once) and says so by name where a job was asked for or posted.
+    #[tokio::test]
+    async fn compute_backend_says_not_on_this_network() {
+        let backend = RpcComputeBackend::new("http://127.0.0.1:1");
+        assert!(backend.list_jobs().await.expect("empty").is_empty());
+        assert!(backend.list_providers().await.expect("empty").is_empty());
+        let err = backend.get_job("j1").await.expect_err("no market here");
+        assert!(err.to_string().contains("is not on this network"), "{err}");
+        let err = backend.post_job("m", "1").await.expect_err("no market");
+        assert!(err.to_string().contains("is not on this network"), "{err}");
     }
 
     fn test_service() -> ComputeService {

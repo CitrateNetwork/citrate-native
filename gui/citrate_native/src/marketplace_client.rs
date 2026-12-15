@@ -42,12 +42,24 @@ const ADDRESS_TABLE_JSON: &str = include_str!("generated/addresses.json");
 struct CanonicalTable {
     chain_id: u64,
     contracts: HashMap<String, String>,
+    /// Present in books before tok1b; the tok1b book lists its account
+    /// contracts under `contracts`.
+    #[serde(default)]
     aa_stack: HashMap<String, String>,
 }
 
+/// A table that does not parse reads as an empty one for chain 0: every
+/// lookup is `None` ("not on this network"), and the app still starts.
+/// `canonical_table_parses` keeps that from shipping unnoticed.
 static CANONICAL: LazyLock<CanonicalTable> = LazyLock::new(|| {
-    serde_json::from_str::<CanonicalTable>(ADDRESS_TABLE_JSON)
-        .expect("src/generated/addresses.json is malformed at build time")
+    serde_json::from_str::<CanonicalTable>(ADDRESS_TABLE_JSON).unwrap_or_else(|e| {
+        tracing::error!("vendored address table does not parse: {e}");
+        CanonicalTable {
+            chain_id: 0,
+            contracts: HashMap::new(),
+            aa_stack: HashMap::new(),
+        }
+    })
 });
 
 /// Flat name → 'static-leaked address map combining `contracts` +
@@ -75,9 +87,9 @@ fn canonical_lookup(name: &str) -> Option<&'static str> {
 }
 
 /// Known marketplace deployment by chain ID. Reads from the vendored
-/// canonical table. Unknown chain IDs return `None` — the UI surfaces
-/// that as "Marketplace not deployed on this network" rather than
-/// silently pointing at a zero address.
+/// canonical table. An unknown chain ID, or a book that does not list the
+/// contract, returns `None`: the UI shows "not on this network" and never
+/// points at a zero address or one from another book.
 pub fn compute_marketplace_address(chain_id: u64) -> Option<&'static str> {
     if chain_id != CANONICAL.chain_id {
         return None;
@@ -972,9 +984,21 @@ mod tests {
 
     #[test]
     fn address_lookup() {
-        assert!(compute_marketplace_address(40204).is_some());
-        assert!(contribution_accounting_address(40204).is_some());
-        assert!(learning_pool_address(40204).is_some());
+        // On chain 40204 each helper says what the book says (listed or not);
+        // on any other chain there is no address.
+        assert_eq!(
+            compute_marketplace_address(40204).map(str::to_string),
+            book_entry("ComputeMarketplace")
+        );
+        assert_eq!(
+            contribution_accounting_address(40204).map(str::to_string),
+            book_entry("ContributionAccounting")
+        );
+        assert_eq!(
+            learning_pool_address(40204).map(str::to_string),
+            book_entry("LearningPool")
+        );
+        assert!(model_registry_address(40204).is_some());
         assert!(compute_marketplace_address(1).is_none());
         assert!(contribution_accounting_address(9999).is_none());
         assert!(learning_pool_address(1).is_none());
@@ -1042,17 +1066,54 @@ mod tests {
     /// eth_getCode on rpc.citrate.ai, 2026-07-04). On-chain validity of
     /// the book itself is covered by `tests/live_addresses.rs`.
     fn book_address(name: &str) -> String {
+        book_entry(name).unwrap_or_else(|| {
+            panic!(
+                "{name:?} not found in src/generated/addresses.json \
+                 (stale table? run `bash scripts/sync-addresses.sh`)"
+            )
+        })
+    }
+
+    /// The book's entry for `name`, `None` when the book does not list it.
+    fn book_entry(name: &str) -> Option<String> {
         let v: serde_json::Value = serde_json::from_str(ADDRESS_TABLE_JSON)
             .expect("vendored src/generated/addresses.json parses");
-        for section in ["contracts", "aaStack"] {
-            if let Some(addr) = v[section].get(name).and_then(|a| a.as_str()) {
-                return addr.to_string();
-            }
+        ["contracts", "aaStack"]
+            .iter()
+            .find_map(|section| v[*section].get(name).and_then(|a| a.as_str()))
+            .map(str::to_string)
+    }
+
+    /// Names this app drives that the book of this network does not list.
+    const NOT_ON_THIS_NETWORK: [&str; 8] = [
+        "ComputeMarketplace",
+        "ComputePool",
+        "ComputeVerifier",
+        "HeartbeatMonitor",
+        "ComputePricingOracle",
+        "ContributionAccounting",
+        "BulkComputeGateway",
+        "LearningPool",
+    ];
+
+    #[test]
+    fn canonical_table_parses() {
+        assert_eq!(CANONICAL.chain_id, 40204);
+        assert!(!CANONICAL.contracts.is_empty());
+    }
+
+    /// A contract the book does not list is `None` from every helper: the
+    /// UI's "not on this network" state. Never an address.
+    #[test]
+    fn contracts_absent_from_the_book_resolve_to_none() {
+        for name in NOT_ON_THIS_NETWORK {
+            assert_eq!(book_entry(name), None, "{name} is in the book again");
+            assert_eq!(known_contract(40204, name), None, "{name}");
+            assert!(!known_contract_names(40204).contains(&name), "{name}");
         }
-        panic!(
-            "{name:?} not found in src/generated/addresses.json \
-             (stale table? run `bash scripts/sync-addresses.sh`)"
-        );
+        assert_eq!(compute_marketplace_address(40204), None);
+        assert_eq!(contribution_accounting_address(40204), None);
+        assert_eq!(learning_pool_address(40204), None);
     }
 
     #[test]
@@ -1062,7 +1123,7 @@ mod tests {
         // generated/addresses.json is the single source; citrate-chain's
         // DEPLOYED_ADDRESSES.md still carries the stale pre-reroll set
         // and needs its own reconcile (flagged to the chain repo).
-        for name in ["ModelRegistry", "ComputeMarketplace", "LearningPool"] {
+        for name in ["ModelRegistry", "InferenceRouter", "EntryPoint"] {
             assert_eq!(
                 known_contract(40204, name),
                 Some(book_address(name).as_str()),
@@ -1096,14 +1157,7 @@ mod tests {
         }
         // Compute-critical names the gui drives daily must be present
         // regardless of how the canonical evolves — pin them explicitly.
-        for required in [
-            "ModelRegistry",
-            "InferenceRouter",
-            "ComputeMarketplace",
-            "ComputePool",
-            "ContributionAccounting",
-            "LearningPool",
-        ] {
+        for required in ["ModelRegistry", "InferenceRouter"] {
             assert!(
                 names.contains(&required),
                 "compute-critical name {required:?} missing from canonical (vendored addresses.json may be stale)"
@@ -1274,12 +1328,17 @@ mod tests {
             "WrappedSALT",
             "InferenceRouter",
         ] {
+            // Listed or not, the helper says exactly what the book says.
             assert_eq!(
-                known_contract(40204, name),
-                Some(book_address(name).as_str()),
+                known_contract(40204, name).map(str::to_string),
+                book_entry(name),
                 "known_contract(40204, {name:?}) diverged from \
                  src/generated/addresses.json"
             );
+        }
+        // The two the model panels read are on this network.
+        for name in ["ModelRegistry", "InferenceRouter"] {
+            assert!(known_contract(40204, name).is_some(), "{name}");
         }
     }
 
@@ -1289,8 +1348,12 @@ mod tests {
         // registerProvider path. It MUST equal the canonical book's
         // ComputeMarketplace entry — and the per-name map entry.
         assert_eq!(
-            compute_marketplace_address(40204),
-            Some(book_address("ComputeMarketplace").as_str())
+            compute_marketplace_address(40204).map(str::to_string),
+            book_entry("ComputeMarketplace")
+        );
+        assert_eq!(
+            model_registry_address(40204),
+            Some(book_address("ModelRegistry").as_str())
         );
         assert_eq!(
             compute_marketplace_address(40204),

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sync the canonical Citrate contract-address table from citrate-chain
 # into this repo's committed vendored copy at
-# `gateway/src/generated/addresses.json`.
+# `gui/citrate_native/src/generated/addresses.json`.
 #
 # Source-of-truth lives at:
 #   citrate-chain/contracts/addresses/40204.json
@@ -13,11 +13,20 @@
 #   bash scripts/sync-addresses.sh           — overwrite the vendored copy
 #   bash scripts/sync-addresses.sh --check   — CI gate (exit 1 on drift)
 #
+#   CITRATE_CHAIN_DIR=/path/to/citrate-chain bash scripts/sync-addresses.sh
+#
+# The book names its network: `chainId`, `genesisHash` (block 0) and, from the
+# tok1b book on, `bookKind`. `aaStack` is optional (the tok1b book has none; its
+# account contracts are ordinary `contracts` entries). A contract this app knows
+# by name and the book does not list is simply absent here: the app reports it as
+# not on this network (see `services/network_book.rs`), it is never back-filled.
+#
 # Requires: jq.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CANONICAL="$(cd "${REPO_ROOT}/.." && pwd)/citrate-chain/contracts/addresses/40204.json"
+CHAIN_DIR="${CITRATE_CHAIN_DIR:-$(cd "${REPO_ROOT}/.." && pwd)/citrate-chain}"
+CANONICAL="${CHAIN_DIR}/contracts/addresses/40204.json"
 VENDORED="${REPO_ROOT}/gui/citrate_native/src/generated/addresses.json"
 
 CHECK_MODE=0
@@ -30,23 +39,32 @@ command -v jq >/dev/null || { err "jq is required"; exit 1; }
 
 if [[ ! -f "$CANONICAL" ]]; then
   err "canonical not found at $CANONICAL"
-  err "  Make sure citrate-chain is a sibling of this repo under Citrate-Labs/."
+  err "  Put citrate-chain next to this repo, or set CITRATE_CHAIN_DIR."
   exit 1
 fi
 
-# Minimum-shape gate. A malformed canonical must NOT pollute the vendored copy.
 chain_id=$(jq -r '.chainId // empty' "$CANONICAL")
 if [[ "$chain_id" != "40204" ]]; then
   err "canonical chainId is '$chain_id', expected 40204"
   exit 1
 fi
-for key in contracts aaStack; do
-  if ! jq -e --arg k "$key" 'has($k)' "$CANONICAL" >/dev/null; then
-    err "canonical missing required key: $key"; exit 1
-  fi
-done
+if ! jq -e '(.contracts | type) == "object" and (.contracts | length) > 0' "$CANONICAL" >/dev/null; then
+  err "canonical has no contracts"; exit 1
+fi
+if ! jq -e '(.genesisHash // "") | test("^0x[0-9a-fA-F]{64}$")' "$CANONICAL" >/dev/null; then
+  err "canonical has no block-0 hash (genesisHash): cannot tell which network it is"; exit 1
+fi
+if ! jq -e 'has("aaStack") | not or ((.aaStack | type) == "object")' "$CANONICAL" >/dev/null; then
+  err "canonical aaStack is not an object"; exit 1
+fi
+bad=$(jq -r '((.contracts // {}) + (.aaStack // {})) | to_entries[]
+             | select((.value | type) != "string" or (.value | test("^0x[0-9a-fA-F]{40}$") | not)
+                      or (.value | test("^0x0{40}$")))
+             | .key' "$CANONICAL")
+if [[ -n "$bad" ]]; then
+  err "canonical has entries that are not a non-zero 20-byte address: $(echo $bad)"; exit 1
+fi
 
-# Normalize to stable JSON (sorted keys, 2-space indent, trailing newline).
 NORMALIZED=$(jq --sort-keys '.' "$CANONICAL")
 
 if [[ $CHECK_MODE -eq 1 ]]; then
@@ -59,13 +77,12 @@ if [[ $CHECK_MODE -eq 1 ]]; then
     err "  Then commit the diff."
     exit 1
   fi
-  log "vendored copy matches canonical ✓"
+  log "vendored copy matches canonical ($(jq -r '.bookKind // "book"' "$VENDORED"), block 0 $(jq -r '.genesisHash' "$VENDORED"))"
   exit 0
 fi
 
 mkdir -p "$(dirname "$VENDORED")"
 printf '%s\n' "$NORMALIZED" > "$VENDORED"
-contracts=$(jq -r '.contracts | length' "$VENDORED")
-aa=$(jq -r '.aaStack | length' "$VENDORED")
 log "wrote $VENDORED"
-log "  contracts: $contracts, aaStack: $aa"
+log "  kind: $(jq -r '.bookKind // "(none)"' "$VENDORED"), block 0: $(jq -r '.genesisHash' "$VENDORED")"
+log "  contracts: $(jq -r '.contracts | length' "$VENDORED"), aaStack: $(jq -r '(.aaStack // {}) | length' "$VENDORED")"

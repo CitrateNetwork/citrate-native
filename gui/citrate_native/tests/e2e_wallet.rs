@@ -14,7 +14,7 @@ use citrate_desktop_app::error::AppError;
 use citrate_desktop_app::event_bus::{AppEvent, EventBus};
 use citrate_desktop_app::services::node_service::{NodeBackend, NodeService};
 use citrate_desktop_app::services::wallet_service::{
-    Account, CreateAccountResult, WalletBackend, WalletService,
+    Account, CreateAccountResult, SignAuth, WalletBackend, WalletService,
 };
 use citrate_desktop_app::AppConfig;
 
@@ -117,7 +117,7 @@ impl WalletBackend for E2eWalletBackend {
         _from: &str,
         _to: &str,
         _value_wei: &str,
-        _password: &str,
+        _auth: &SignAuth,
     ) -> Result<String, AppError> {
         let unlocked = *self.unlocked.read().await;
         if !unlocked {
@@ -310,7 +310,12 @@ async fn test_create_wallet_unlock_send_tx_publishes_event() {
     let to_addr = "0x0000000000000000000000000000000000000002";
     let tx_hash = h
         .wallet
-        .send_transaction(&created.address, to_addr, "1000000000000000000", "password")
+        .send_transaction(
+            &created.address,
+            to_addr,
+            "1000000000000000000",
+            &SignAuth::confirmed("password").expect("a non-empty test entry"),
+        )
         .await
         .expect("send should succeed when unlocked");
 
@@ -439,7 +444,7 @@ async fn test_lock_then_operations_fail() {
             &created.address,
             "0x0000000000000000000000000000000000000002",
             "1000",
-            "password",
+            &SignAuth::confirmed("password").expect("a non-empty test entry"),
         )
         .await;
 
@@ -471,7 +476,7 @@ async fn test_send_after_lock_fails() {
             &created.address,
             "0x0000000000000000000000000000000000000002",
             "1000",
-            "password",
+            &SignAuth::confirmed("password").expect("a non-empty test entry"),
         )
         .await;
 
@@ -730,7 +735,12 @@ async fn test_send_multiple_transactions_publishes_multiple_events() {
     for i in 0..3 {
         let amount = format!("{}", (i + 1) * 1_000_000_000_000_000_000u64);
         h.wallet
-            .send_transaction(&created.address, to_addr, &amount, "password")
+            .send_transaction(
+                &created.address,
+                to_addr,
+                &amount,
+                &SignAuth::confirmed("password").expect("a non-empty test entry"),
+            )
             .await
             .unwrap_or_else(|_| panic!("send {} should succeed", i));
     }
@@ -805,7 +815,7 @@ async fn test_full_wallet_lifecycle() {
             &created.address,
             "0x0000000000000000000000000000000000000002",
             "1000000000000000000",
-            "password",
+            &SignAuth::confirmed("password").expect("a non-empty test entry"),
         )
         .await
         .expect("first send should succeed");
@@ -822,7 +832,7 @@ async fn test_full_wallet_lifecycle() {
             &created.address,
             "0x0000000000000000000000000000000000000002",
             "500000000000000000",
-            "password",
+            &SignAuth::confirmed("password").expect("a non-empty test entry"),
         )
         .await;
     assert!(
@@ -843,7 +853,7 @@ async fn test_full_wallet_lifecycle() {
             &created.address,
             "0x0000000000000000000000000000000000000003",
             "250000000000000000",
-            "password",
+            &SignAuth::confirmed("password").expect("a non-empty test entry"),
         )
         .await
         .expect("send after re-unlock should succeed");

@@ -12,11 +12,16 @@ name: address-drift
 
 on:
   workflow_dispatch:
+  # Daily: the canonical book can change with no commit here.
+  schedule:
+    - cron: '53 6 * * *'
   push:
     branches: [main]
   pull_request:
     paths:
       - 'gui/citrate_native/src/generated/addresses.json'
+      - 'scripts/sync-addresses.sh'
+      - 'scripts/check-address-drift.sh'
       - '.github/workflows/address-drift.yml'
 
 permissions:
@@ -65,3 +70,8 @@ jobs:
           node citrate-chain/packages/chain-config/bin/check.mjs \
             check "consumer/gui/citrate_native/src/generated/addresses.json" \
             --canonical citrate-chain/contracts/addresses/40204.json
+      # The tool above walks the canonical names. The exact comparison also catches a name the
+      # canonical book no longer lists and a different block-0 hash.
+      - name: Vendored book equals the canonical book exactly (names, block-0 hash)
+        if: env.CHAIN_TOKEN != ''
+        run: CITRATE_CHAIN_DIR="$PWD/citrate-chain" bash consumer/scripts/sync-addresses.sh --check

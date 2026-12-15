@@ -1,14 +1,17 @@
 //! Classroom cluster + device management service.
 //!
-//! Data source: ClassroomClusterV1 (r1007 root book) via eth_call on chain 40204.
+//! Data source: ClassroomClusterV1 (address from the vendored book) via eth_call on chain 40204.
 //! Covers: classroom CRUD, org/classroom roles, device registry, student transfers.
 
 use super::abi;
 use crate::error::AppError;
+use crate::services::network_book;
 
-/// Contract address on chain 40204 (r1007 root book, citrate-chain #466 @ 02aa3f89; unchanged from r1006).
-/// Pinned to the vendored book by `edu_addresses_match_the_vendored_book`.
-pub(super) const CLUSTER_ADDRESS: &str = "0x6015f82f95762e3a31205a4f6c391410652301f9";
+/// ClassroomClusterV1 from the vendored address book, or the named
+/// not-on-this-network error when the book does not list it.
+pub(super) fn cluster_address() -> Result<&'static str, AppError> {
+    network_book::require("ClassroomClusterV1")
+}
 
 /// Org-level role (maps to ClassroomClusterV1.OrgRole enum).
 #[derive(Debug, Clone, PartialEq)]
@@ -112,10 +115,11 @@ impl RpcClassroomBackend {
     }
 
     async fn eth_call(&self, data: &str) -> Result<String, AppError> {
+        let to = cluster_address()?;
         let body = serde_json::json!({
             "jsonrpc": "2.0",
             "method": "eth_call",
-            "params": [{"to": CLUSTER_ADDRESS, "data": data}, "latest"],
+            "params": [{"to": to, "data": data}, "latest"],
             "id": 1,
         });
 
@@ -143,7 +147,7 @@ impl RpcClassroomBackend {
                     .and_then(|m| m.as_str())
                     .unwrap_or("unknown error");
                 AppError::ContractCall {
-                    contract: CLUSTER_ADDRESS.to_string(),
+                    contract: to.to_string(),
                     method: data[..10.min(data.len())].to_string(),
                     reason: err_msg.to_string(),
                 }

@@ -6,6 +6,7 @@
 
 use crate::{spawn_async, App};
 use citrate_desktop_app::services::model_service::ModelPublishState;
+use citrate_desktop_app::services::wallet_service::SignAuth;
 use citrate_desktop_app::AppCore;
 use slint::ComponentHandle;
 use std::sync::Arc;
@@ -129,7 +130,7 @@ pub fn bind_model_publish(app: &App, core: Arc<AppCore>, rt_handle: &tokio::runt
             }
             match core
                 .wallet
-                .send_transaction_with_data(&from, precompile, "0", calldata, "")
+                .send_transaction_with_data(&from, precompile, "0", calldata, &SignAuth::Session)
                 .await
             {
                 Ok(tx_hash) => {

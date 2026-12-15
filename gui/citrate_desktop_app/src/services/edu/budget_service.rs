@@ -1,14 +1,17 @@
 //! Budget allocation service.
 //!
-//! Data source: BudgetAllocation (r1007 root book) via eth_call on chain 40204.
+//! Data source: BudgetAllocation (address from the vendored book) via eth_call on chain 40204.
 //! Queries per-classroom budget status: allocated, remaining, spent, monthly limit.
 
 use super::abi;
 use crate::error::AppError;
+use crate::services::network_book;
 
-/// Contract address on chain 40204 (r1007 root book, citrate-chain #466 @ 02aa3f89; unchanged from r1006).
-/// Pinned to the vendored book by `edu_addresses_match_the_vendored_book`.
-pub(super) const BUDGET_ADDRESS: &str = "0xcc98a91155e170bdc4d92b2d425dd13b44cdb4cf";
+/// BudgetAllocation from the vendored address book, or the named
+/// not-on-this-network error when the book does not list it.
+pub(super) fn budget_address() -> Result<&'static str, AppError> {
+    network_book::require("BudgetAllocation")
+}
 
 /// Per-classroom budget snapshot.
 #[derive(Debug, Clone)]
@@ -48,10 +51,11 @@ impl RpcBudgetBackend {
     }
 
     async fn eth_call(&self, data: &str) -> Result<String, AppError> {
+        let to = budget_address()?;
         let body = serde_json::json!({
             "jsonrpc": "2.0",
             "method": "eth_call",
-            "params": [{"to": BUDGET_ADDRESS, "data": data}, "latest"],
+            "params": [{"to": to, "data": data}, "latest"],
             "id": 1,
         });
 
@@ -79,7 +83,7 @@ impl RpcBudgetBackend {
                     .and_then(|m| m.as_str())
                     .unwrap_or("unknown error");
                 AppError::ContractCall {
-                    contract: BUDGET_ADDRESS.to_string(),
+                    contract: to.to_string(),
                     method: data[..10.min(data.len())].to_string(),
                     reason: err_msg.to_string(),
                 }

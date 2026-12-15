@@ -1,6 +1,7 @@
 //! Citrate Desktop — Rust-native Slint GUI
 #![allow(clippy::manual_is_multiple_of)]
 
+use citrate_desktop_app::services::wallet_service::SignAuth;
 use citrate_desktop_app::AppCore;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -664,7 +665,7 @@ mod rm_q_gui_tests {
     }
 
     const SEND: &str = "ui.on_wallet_send(move |to, amount, password| {";
-    const SEND_CALL: &str = ".send_transaction(&from_addr, &to_str, &wei_str, &pwd_str)";
+    const SEND_CALL: &str = ".send_transaction(&from_addr, &to_str, &wei_str, &auth)";
 
     #[test]
     fn send_handler_requires_a_password_before_signing() {
@@ -825,7 +826,7 @@ mod sign_out_teardown_tests {
     use citrate_desktop_app::error::AppError;
     use citrate_desktop_app::event_bus::EventBus;
     use citrate_desktop_app::services::wallet_service::{
-        Account, CreateAccountResult, WalletBackend, WalletService,
+        Account, CreateAccountResult, SignAuth, WalletBackend, WalletService,
     };
     use std::sync::Arc;
 
@@ -854,7 +855,7 @@ mod sign_out_teardown_tests {
             _f: &str,
             _t: &str,
             _v: &str,
-            _p: &str,
+            _p: &SignAuth,
         ) -> Result<String, AppError> {
             Ok("0x0".to_string())
         }
@@ -3115,7 +3116,8 @@ fn main() {
         // factor, not decoration. Reject an empty field on the interactive
         // path so a spend cannot be confirmed without typing the password
         // (the backend then verifies it against the keystore). Programmatic
-        // callers use the service directly with "" and are session-gated.
+        // callers use the service directly with `SignAuth::Session` and are
+        // session-gated.
         if pwd_str.is_empty() {
             let ui_w = ui_w.clone();
             let _ = slint::invoke_from_event_loop(move || {
@@ -3183,11 +3185,17 @@ fn main() {
             ui.set_send_sending(true);
         }
         spawn_async(&rt_h, async move {
-            match core
-                .wallet
-                .send_transaction(&from_addr, &to_str, &wei_str, &pwd_str)
-                .await
-            {
+            // The entry becomes a typed confirmation here; an empty one is
+            // refused by the constructor as well as by the guard above.
+            let sent = match SignAuth::confirmed(&pwd_str) {
+                Ok(auth) => {
+                    core.wallet
+                        .send_transaction(&from_addr, &to_str, &wei_str, &auth)
+                        .await
+                }
+                Err(e) => Err(e),
+            };
+            match sent {
                 Ok(hash) => {
                     tracing::info!("Transaction sent: {}", hash);
                     let _ = slint::invoke_from_event_loop({
@@ -3627,7 +3635,7 @@ fn main() {
                 let status = if market_addr.is_some() {
                     "Marketplace live"
                 } else {
-                    "Marketplace not deployed on this network"
+                    "Compute marketplace is not on this network"
                 };
 
                 // Also read isRegistered so the button flips immediately.
@@ -4298,7 +4306,7 @@ fn main() {
                             };
                             if !has_addresses {
                                 ui.set_compute_contract_status(
-                                    "Marketplace not deployed on this network".into(),
+                                    "Compute marketplace is not on this network".into(),
                                 );
                                 ui.set_compute_provider_status("—".into());
                                 ui.set_compute_active_jobs(0);
@@ -4494,7 +4502,7 @@ fn main() {
                             ui.set_learning_contract_status(if has_pool_addr {
                                 "LearningPool live".into()
                             } else {
-                                "LearningPool not deployed on this network".into()
+                                "LearningPool is not on this network".into()
                             });
                             ui.set_learning_pool_count(pool_count as i32);
                             ui.set_learning_is_member(is_member);
@@ -5003,8 +5011,14 @@ fn main() {
     // --- EW-S1 WP-8: Citrate identity link ---
     // Data sources: auth.citrate.ai OIDC + /aa/enroll-validator;
     // chain RPC eth_getCode/eth_call; bundler.citrate.ai for UserOps.
-    // Hydrate persisted link state at startup.
-    if let Some(link) = citrate_link.load_link() {
+    // Hydrate persisted link state at startup. When the address book of this
+    // network lists no smart-wallet contracts, say so and show no wallet: a
+    // link persisted on an earlier network is not an account here.
+    if let Err(why) = citrate_link.smart_wallet_availability() {
+        ui.set_wallet_citrate_link_status(
+            format!("{why}. Linking and sponsored sends are off.").into(),
+        );
+    } else if let Some(link) = citrate_link.load_link() {
         ui.set_wallet_citrate_smart_wallet(link.smart_wallet.clone().into());
         ui.set_wallet_citrate_tier(link.tier.clone().into());
         ui.set_wallet_citrate_role(link.citrate_role.clone().unwrap_or_default().into());
@@ -5557,7 +5571,7 @@ fn main() {
                                 let value_wei = citrate_wallet_core::format::salt_to_wei(amount)
                                     .map_err(|e| format!("Invalid amount '{}': {}", amount, e))?
                                     .to_string();
-                                match wallet.send_transaction(&from, to, &value_wei, "").await {
+                                match wallet.send_transaction(&from, to, &value_wei, &SignAuth::Session).await {
                                     Ok(tx_hash) => Ok(format!("Transaction sent. Hash: {}", tx_hash)),
                                     Err(e) => Err(format!("Transaction failed: {}", e)),
                                 }
@@ -6615,8 +6629,11 @@ fn main() {
                         move || {
                             if let Some(ui) = ui_w.upgrade() {
                                 ui.set_learning_pool_status(
-                                    format!("LearningPool not deployed on chain {}", chain_id)
-                                        .into(),
+                                    format!(
+                                        "LearningPool is not on this network (chain {})",
+                                        chain_id
+                                    )
+                                    .into(),
                                 );
                             }
                         }
@@ -6679,7 +6696,7 @@ fn main() {
                 }
                 match core
                     .wallet
-                    .send_transaction_with_data(&from, addr, &stake_wei, data, "")
+                    .send_transaction_with_data(&from, addr, &stake_wei, data, &SignAuth::Session)
                     .await
                 {
                     Ok(tx) => {
@@ -6783,7 +6800,7 @@ fn main() {
                 }
                 match core
                     .wallet
-                    .send_transaction_with_data(&from, addr, "0", data, "")
+                    .send_transaction_with_data(&from, addr, "0", data, &SignAuth::Session)
                     .await
                 {
                     Ok(tx) => {
@@ -6887,7 +6904,7 @@ fn main() {
                 }
                 match core
                     .wallet
-                    .send_transaction_with_data(&from, acc_addr, "0", data, "")
+                    .send_transaction_with_data(&from, acc_addr, "0", data, &SignAuth::Session)
                     .await
                 {
                     Ok(tx) => {
@@ -6966,8 +6983,11 @@ fn main() {
                         move || {
                             if let Some(ui) = ui_w.upgrade() {
                                 ui.set_create_pool_status(
-                                    format!("LearningPool not deployed on chain {}", chain_id)
-                                        .into(),
+                                    format!(
+                                        "LearningPool is not on this network (chain {})",
+                                        chain_id
+                                    )
+                                    .into(),
                                 );
                             }
                         }
@@ -7026,7 +7046,7 @@ fn main() {
                 }
                 match core
                     .wallet
-                    .send_transaction_with_data(&from, addr, &stake_wei, data, "")
+                    .send_transaction_with_data(&from, addr, &stake_wei, data, &SignAuth::Session)
                     .await
                 {
                     Ok(tx) => {
@@ -7244,7 +7264,10 @@ fn main() {
             let chain_id = core.config.read().await.chain_id;
             let Some(market_addr) = marketplace_client::compute_marketplace_address(chain_id)
             else {
-                let msg = format!("ComputeMarketplace not deployed on chain {}", chain_id);
+                let msg = format!(
+                    "ComputeMarketplace is not on this network (chain {})",
+                    chain_id
+                );
                 let _ = slint::invoke_from_event_loop({
                     let ui_w = ui_w.clone();
                     move || {
@@ -7317,7 +7340,13 @@ fn main() {
             }
             match core
                 .wallet
-                .send_transaction_with_data(&from, market_addr, &stake_wei, data, "")
+                .send_transaction_with_data(
+                    &from,
+                    market_addr,
+                    &stake_wei,
+                    data,
+                    &SignAuth::Session,
+                )
                 .await
             {
                 Ok(tx_hash) => {
@@ -7495,7 +7524,7 @@ fn main() {
             }
             match core
                 .wallet
-                .send_transaction_with_data(&from, acc_addr, "0", data, "")
+                .send_transaction_with_data(&from, acc_addr, "0", data, &SignAuth::Session)
                 .await
             {
                 Ok(tx) => {
